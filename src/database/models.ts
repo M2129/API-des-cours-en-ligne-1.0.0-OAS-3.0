@@ -7,6 +7,12 @@ import { Module } from "../modules/modules/module.model.js";
 import { Lesson } from "../modules/lessons/lesson.model.js";
 import { Enrollment } from "../modules/enrollments/enrollment.model.js";
 import { LessonProgress } from "../modules/progress/lesson-progress.model.js";
+import { LiveSession } from "../modules/lives/live-session.model.js";
+import { LiveJoinRequest } from "../modules/lives/live-join-request.model.js";
+import { LiveQuiz } from "../modules/lives/live-quiz.model.js";
+import { LiveQuizResponse } from "../modules/lives/live-quiz-response.model.js";
+import { LiveAttendance } from "../modules/lives/live-attendance.model.js";
+import { LiveGuestRequest } from "../modules/lives/live-guest-request.model.js";
 
 User.hasMany(Course, {
 	as: "taughtCourses",
@@ -88,6 +94,126 @@ AuthToken.belongsTo(User, {
 	foreignKey: "userId"
 });
 
+Course.hasMany(LiveSession, {
+	as: "liveSessions",
+	foreignKey: "courseId"
+});
+
+LiveSession.belongsTo(Course, {
+	as: "course",
+	foreignKey: "courseId"
+});
+
+User.hasMany(LiveSession, {
+	as: "taughtLives",
+	foreignKey: "teacherId"
+});
+
+LiveSession.belongsTo(User, {
+	as: "teacher",
+	foreignKey: "teacherId"
+});
+
+LiveSession.hasMany(LiveJoinRequest, {
+	as: "joinRequests",
+	foreignKey: "liveSessionId"
+});
+
+LiveJoinRequest.belongsTo(LiveSession, {
+	as: "liveSession",
+	foreignKey: "liveSessionId"
+});
+
+User.hasMany(LiveJoinRequest, {
+	as: "liveJoinRequests",
+	foreignKey: "userId"
+});
+
+LiveJoinRequest.belongsTo(User, {
+	as: "user",
+	foreignKey: "userId"
+});
+
+LiveJoinRequest.belongsTo(User, {
+	as: "reviewer",
+	foreignKey: "reviewedBy"
+});
+
+LiveSession.hasMany(LiveQuiz, {
+	as: "quizzes",
+	foreignKey: "liveSessionId"
+});
+
+LiveQuiz.belongsTo(LiveSession, {
+	as: "liveSession",
+	foreignKey: "liveSessionId"
+});
+
+User.hasMany(LiveQuiz, {
+	as: "createdLiveQuizzes",
+	foreignKey: "createdBy"
+});
+
+LiveQuiz.belongsTo(User, {
+	as: "creator",
+	foreignKey: "createdBy"
+});
+
+LiveQuiz.hasMany(LiveQuizResponse, {
+	as: "responses",
+	foreignKey: "liveQuizId"
+});
+
+LiveQuizResponse.belongsTo(LiveQuiz, {
+	as: "quiz",
+	foreignKey: "liveQuizId"
+});
+
+User.hasMany(LiveQuizResponse, {
+	as: "liveQuizResponses",
+	foreignKey: "userId"
+});
+
+LiveQuizResponse.belongsTo(User, {
+	as: "user",
+	foreignKey: "userId"
+});
+
+LiveSession.hasMany(LiveAttendance, {
+	as: "attendances",
+	foreignKey: "liveSessionId"
+});
+
+LiveAttendance.belongsTo(LiveSession, {
+	as: "liveSession",
+	foreignKey: "liveSessionId"
+});
+
+User.hasMany(LiveAttendance, {
+	as: "liveAttendances",
+	foreignKey: "userId"
+});
+
+LiveAttendance.belongsTo(User, {
+	as: "user",
+	foreignKey: "userId"
+});
+
+LiveSession.hasMany(LiveGuestRequest, {
+	as: "guestRequests",
+	foreignKey: "liveSessionId"
+});
+
+LiveGuestRequest.belongsTo(LiveSession, {
+	as: "liveSession",
+	foreignKey: "liveSessionId"
+});
+
+LiveGuestRequest.belongsTo(User, {
+	as: "reviewer",
+	foreignKey: "reviewedBy"
+});
+
 export {
 	LoginLog,
 	RefreshToken,
@@ -97,5 +223,11 @@ export {
 	Module,
 	Lesson,
 	Enrollment,
-	LessonProgress
+	LessonProgress,
+	LiveSession,
+	LiveJoinRequest,
+	LiveQuiz,
+	LiveQuizResponse,
+	LiveAttendance,
+	LiveGuestRequest
 };

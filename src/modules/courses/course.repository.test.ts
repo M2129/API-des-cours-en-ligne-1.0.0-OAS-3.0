@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { Course, Enrollment, Lesson, Module, User } = vi.hoisted(() => ({
+const { Course, Enrollment, Lesson, LessonProgress, Module, User } = vi.hoisted(() => ({
     Course: {
         create: vi.fn(),
         findByPk: vi.fn(),
-        findAll: vi.fn()
+        findOne: vi.fn(),
+        findAll: vi.fn(),
+        findAndCountAll: vi.fn()
     },
     Enrollment: {
         count: vi.fn()
@@ -14,8 +16,12 @@ const { Course, Enrollment, Lesson, Module, User } = vi.hoisted(() => ({
         max: vi.fn(),
         create: vi.fn()
     },
+    LessonProgress: {
+        count: vi.fn()
+    },
     Module: {
         findByPk: vi.fn(),
+        findOne: vi.fn(),
         max: vi.fn(),
         create: vi.fn()
     },
@@ -26,6 +32,7 @@ vi.mock("../../database/models.js", () => ({
     Course,
     Enrollment,
     Lesson,
+    LessonProgress,
     Module,
     User
 }));
@@ -231,18 +238,218 @@ describe("CourseRepository", () => {
 
         it("devrait appeler findOne where uuid pour un identifiant UUID", async () => {
             const uuid = "550e8400-e29b-41d4-a716-446655440000";
-            // @ts-expect-error Mocking findOne for Module
             Module.findOne = vi.fn().mockResolvedValue({ id: 5, uuid });
 
             const result = await repository.findModuleById(uuid);
 
-            // @ts-expect-error Checked mocked method
             expect(Module.findOne).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: { uuid }
                 })
             );
             expect(result).toEqual({ id: 5, uuid });
+        });
+    });
+
+    describe("findCourseForLock et findModuleForLock", () => {
+        const mockTransaction = { LOCK: { UPDATE: "UPDATE" } } as any;
+
+        it("findCourseForLock utilise la transaction, LOCK.UPDATE et aucun include (ID numérique)", async () => {
+            Course.findByPk.mockResolvedValue({ id: 10 });
+
+            await repository.findCourseForLock(10, { transaction: mockTransaction });
+
+            expect(Course.findByPk).toHaveBeenCalledWith(10, {
+                attributes: ["id", "uuid", "teacherId", "status"],
+                transaction: mockTransaction,
+                lock: "UPDATE"
+            });
+            const callOpts = Course.findByPk.mock.calls[0]?.[1];
+            expect(callOpts).not.toHaveProperty("include");
+        });
+
+        it("findCourseForLock utilise la transaction, LOCK.UPDATE et aucun include (UUID)", async () => {
+            const uuid = "550e8400-e29b-41d4-a716-446655440000";
+            Course.findOne.mockResolvedValue({ id: 10, uuid });
+
+            await repository.findCourseForLock(uuid, { transaction: mockTransaction });
+
+            expect(Course.findOne).toHaveBeenCalledWith({
+                where: { uuid },
+                attributes: ["id", "uuid", "teacherId", "status"],
+                transaction: mockTransaction,
+                lock: "UPDATE"
+            });
+            const callOpts = Course.findOne.mock.calls[0]?.[0];
+            expect(callOpts).not.toHaveProperty("include");
+        });
+
+        it("findModuleForLock utilise la transaction, LOCK.UPDATE et aucun include (ID numérique)", async () => {
+            Module.findByPk.mockResolvedValue({ id: 5 });
+
+            await repository.findModuleForLock(5, { transaction: mockTransaction });
+
+            expect(Module.findByPk).toHaveBeenCalledWith(5, {
+                attributes: ["id", "uuid", "courseId"],
+                transaction: mockTransaction,
+                lock: "UPDATE"
+            });
+            const callOpts = Module.findByPk.mock.calls[0]?.[1];
+            expect(callOpts).not.toHaveProperty("include");
+        });
+
+        it("findModuleForLock utilise la transaction, LOCK.UPDATE et aucun include (UUID)", async () => {
+            const uuid = "660e8400-e29b-41d4-a716-446655440000";
+            Module.findOne.mockResolvedValue({ id: 5, uuid });
+
+            await repository.findModuleForLock(uuid, { transaction: mockTransaction });
+
+            expect(Module.findOne).toHaveBeenCalledWith({
+                where: { uuid },
+                attributes: ["id", "uuid", "courseId"],
+                transaction: mockTransaction,
+                lock: "UPDATE"
+            });
+            const callOpts = Module.findOne.mock.calls[0]?.[0];
+            expect(callOpts).not.toHaveProperty("include");
+        });
+    });
+
+    describe("countLessonProgress, countEnrollments et deleteLesson", () => {
+        const mockTransaction = { LOCK: { UPDATE: "UPDATE" } } as any;
+
+        it("countLessonProgress compte les entrées de progression avec la transaction", async () => {
+            LessonProgress.count.mockResolvedValue(2);
+
+            const count = await repository.countLessonProgress(15, {
+                transaction: mockTransaction
+            });
+
+            expect(count).toBe(2);
+            expect(LessonProgress.count).toHaveBeenCalledWith({
+                where: { lessonId: 15 },
+                transaction: mockTransaction
+            });
+        });
+
+        it("countEnrollments transmet la transaction", async () => {
+            Enrollment.count.mockResolvedValue(3);
+
+            const count = await repository.countEnrollments(42, {
+                transaction: mockTransaction
+            });
+
+            expect(count).toBe(3);
+            expect(Enrollment.count).toHaveBeenCalledWith({
+                where: { courseId: 42 },
+                transaction: mockTransaction
+            });
+        });
+
+        it("deleteLesson appelle destroy avec la transaction", async () => {
+            const lessonInstance = { destroy: vi.fn().mockResolvedValue(undefined) } as any;
+
+            await repository.deleteLesson(lessonInstance, {
+                transaction: mockTransaction
+            });
+
+            expect(lessonInstance.destroy).toHaveBeenCalledWith({
+                transaction: mockTransaction
+            });
+        });
+
+        it("countLessonProgressByLessonIds retourne 0 sans requête SQL si le tableau est vide", async () => {
+            const count = await repository.countLessonProgressByLessonIds([], {
+                transaction: mockTransaction
+            });
+
+            expect(count).toBe(0);
+            expect(LessonProgress.count).not.toHaveBeenCalled();
+        });
+
+        it("countLessonProgressByLessonIds compte avec Op.in et la transaction", async () => {
+            LessonProgress.count.mockResolvedValue(4);
+
+            const count = await repository.countLessonProgressByLessonIds(
+                [10, 20],
+                { transaction: mockTransaction }
+            );
+
+            expect(count).toBe(4);
+            expect(LessonProgress.count).toHaveBeenCalledTimes(1);
+            const arg = LessonProgress.count.mock.calls[0]?.[0];
+            expect(arg.transaction).toBe(mockTransaction);
+            expect(arg.where.lessonId).toBeDefined();
+        });
+
+        it("deleteModule appelle destroy avec et sans transaction", async () => {
+            const moduleInstance = { destroy: vi.fn().mockResolvedValue(undefined) } as any;
+
+            await repository.deleteModule(moduleInstance, {
+                transaction: mockTransaction
+            });
+            expect(moduleInstance.destroy).toHaveBeenCalledWith({
+                transaction: mockTransaction
+            });
+
+            await repository.deleteModule(moduleInstance);
+            expect(moduleInstance.destroy).toHaveBeenLastCalledWith();
+        });
+    });
+
+    describe("findAll et findAllPaginated (tri et pagination)", () => {
+        it("findAll applique un tri déterministe selon sort (recent, oldest, title)", async () => {
+            Course.findAll.mockResolvedValue([]);
+
+            await repository.findAll(undefined, "recent");
+            expect(Course.findAll).toHaveBeenLastCalledWith(
+                expect.objectContaining({
+                    order: [["createdAt", "DESC"], ["id", "DESC"]]
+                })
+            );
+
+            await repository.findAll(undefined, "oldest");
+            expect(Course.findAll).toHaveBeenLastCalledWith(
+                expect.objectContaining({
+                    order: [["createdAt", "ASC"], ["id", "ASC"]]
+                })
+            );
+
+            await repository.findAll(undefined, "title");
+            expect(Course.findAll).toHaveBeenLastCalledWith(
+                expect.objectContaining({
+                    order: [["title", "ASC"], ["id", "ASC"]]
+                })
+            );
+        });
+
+        it("findAllPaginated calcule offset, totalPages et applique le tri demandé", async () => {
+            Course.findAndCountAll.mockResolvedValue({
+                rows: [{ id: 1 }],
+                count: 23
+            });
+
+            const result = await repository.findAllPaginated(
+                { status: "PUBLISHED" },
+                { page: 2, limit: 10 },
+                "title"
+            );
+
+            expect(Course.findAndCountAll).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    where: { status: "PUBLISHED" },
+                    order: [["title", "ASC"], ["id", "ASC"]],
+                    limit: 10,
+                    offset: 10
+                })
+            );
+            expect(result).toEqual({
+                rows: [{ id: 1 }],
+                count: 23,
+                page: 2,
+                limit: 10,
+                totalPages: 3
+            });
         });
     });
 });

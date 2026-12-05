@@ -27,6 +27,11 @@ describe("CourseController", () => {
         publishCourse: ReturnType<typeof vi.fn>;
         addModule: ReturnType<typeof vi.fn>;
         addLesson: ReturnType<typeof vi.fn>;
+        updateModule: ReturnType<typeof vi.fn>;
+        updateLesson: ReturnType<typeof vi.fn>;
+        reorderModules: ReturnType<typeof vi.fn>;
+        reorderLessons: ReturnType<typeof vi.fn>;
+        deleteLesson: ReturnType<typeof vi.fn>;
     };
     let controller: CourseController;
 
@@ -40,7 +45,12 @@ describe("CourseController", () => {
             deleteCourse: vi.fn(),
             publishCourse: vi.fn(),
             addModule: vi.fn(),
-            addLesson: vi.fn()
+            addLesson: vi.fn(),
+            updateModule: vi.fn(),
+            updateLesson: vi.fn(),
+            reorderModules: vi.fn(),
+            reorderLessons: vi.fn(),
+            deleteLesson: vi.fn()
         };
         controller = new CourseController(
             mockCourseService as unknown as CourseService
@@ -83,12 +93,25 @@ describe("CourseController", () => {
     });
 
     describe("createCourse", () => {
-        it("appelle createCourse avec le body et l'utilisateur connecté puis renvoie 201", async () => {
-            const createdCourse = { id: 1, title: "Nouveau cours" };
+        it("appelle createCourse avec req.validated.body (et non req.body brut) puis renvoie 201", async () => {
+            const createdCourse = { id: 1, title: "Nouveau cours", status: "DRAFT" };
             mockCourseService.createCourse.mockResolvedValue(createdCourse);
 
+            const validatedBody = {
+                title: "Nouveau cours",
+                description: "Desc",
+                category: "Dev"
+            };
+
             const request = {
-                body: { title: "Nouveau cours", description: "Desc" },
+                body: {
+                    title: "  Nouveau cours  ",
+                    description: "  Desc  ",
+                    category: "1",
+                    teacherId: 999,
+                    status: "PUBLISHED"
+                },
+                validated: { body: validatedBody },
                 auth: { userId: 10, sessionId: "sess-1", role: "TEACHER" }
             } as unknown as Request;
             const { response, status, json } = createResponse();
@@ -97,7 +120,7 @@ describe("CourseController", () => {
             await controller.createCourse(request, response, next);
 
             expect(mockCourseService.createCourse).toHaveBeenCalledWith(
-                request.body,
+                validatedBody,
                 request.auth
             );
             expect(status).toHaveBeenCalledWith(201);
@@ -279,6 +302,152 @@ describe("CourseController", () => {
             );
             expect(status).toHaveBeenCalledWith(201);
             expect(json).toHaveBeenCalledWith(createdLesson);
+        });
+    });
+
+    describe("updateModule", () => {
+        it("appelle updateModule avec req.validated.body (et non req.body brut) puis renvoie 200", async () => {
+            const updatedModule = { id: 101, title: "Module modifié", description: "Desc" };
+            mockCourseService.updateModule.mockResolvedValue(updatedModule);
+
+            const validatedBody = { title: "Module modifié", description: "Desc" };
+            const request = {
+                params: { moduleId: "101" },
+                body: { title: "  Module modifié  ", courseId: 999, position: 5 },
+                validated: { body: validatedBody },
+                auth: { userId: 10, sessionId: "sess-1", role: "TEACHER" }
+            } as unknown as Request;
+            const { response, status, json } = createResponse();
+            const next = vi.fn();
+
+            await controller.updateModule(request, response, next);
+
+            expect(mockCourseService.updateModule).toHaveBeenCalledWith(
+                101,
+                validatedBody,
+                request.auth
+            );
+            expect(status).toHaveBeenCalledWith(200);
+            expect(json).toHaveBeenCalledWith(updatedModule);
+        });
+    });
+
+    describe("updateLesson", () => {
+        it("appelle updateLesson avec req.validated.body (et non req.body brut) puis renvoie 200", async () => {
+            const updatedLesson = { id: 201, title: "Leçon modifiée", content: "Nouveau contenu" };
+            mockCourseService.updateLesson.mockResolvedValue(updatedLesson);
+
+            const validatedBody = { title: "Leçon modifiée", content: "Nouveau contenu" };
+            const request = {
+                params: { lessonId: "201" },
+                body: { title: "  Leçon modifiée  ", moduleId: 999, position: 8 },
+                validated: { body: validatedBody },
+                auth: { userId: 10, sessionId: "sess-1", role: "TEACHER" }
+            } as unknown as Request;
+            const { response, status, json } = createResponse();
+            const next = vi.fn();
+
+            await controller.updateLesson(request, response, next);
+
+            expect(mockCourseService.updateLesson).toHaveBeenCalledWith(
+                201,
+                validatedBody,
+                request.auth
+            );
+            expect(status).toHaveBeenCalledWith(200);
+            expect(json).toHaveBeenCalledWith(updatedLesson);
+        });
+    });
+
+    describe("reorderModules", () => {
+        it("appelle reorderModules avec req.validated.body puis renvoie 200", async () => {
+            const reordered = [{ id: 2, position: 1 }, { id: 1, position: 2 }];
+            mockCourseService.reorderModules.mockResolvedValue(reordered);
+
+            const validatedBody = { moduleIds: [2, 1] };
+            const request = {
+                params: { id: "42" },
+                body: { moduleIds: [999] },
+                validated: { body: validatedBody },
+                auth: { userId: 10, sessionId: "sess-1", role: "TEACHER" }
+            } as unknown as Request;
+            const { response, status, json } = createResponse();
+            const next = vi.fn();
+
+            await controller.reorderModules(request, response, next);
+
+            expect(mockCourseService.reorderModules).toHaveBeenCalledWith(
+                42,
+                validatedBody,
+                request.auth
+            );
+            expect(status).toHaveBeenCalledWith(200);
+            expect(json).toHaveBeenCalledWith(reordered);
+        });
+    });
+
+    describe("deleteLesson", () => {
+        it("appelle deleteLesson et renvoie 204", async () => {
+            mockCourseService.deleteLesson.mockResolvedValue(undefined);
+
+            const request = {
+                params: { lessonId: "20" },
+                auth: { userId: 10, sessionId: "sess-1", role: "TEACHER" }
+            } as unknown as Request;
+            const { response, status, send } = createResponse();
+            const next = vi.fn();
+
+            await controller.deleteLesson(request, response, next);
+
+            expect(mockCourseService.deleteLesson).toHaveBeenCalledWith(20, request.auth);
+            expect(status).toHaveBeenCalledWith(204);
+            expect(send).toHaveBeenCalled();
+        });
+    });
+
+    describe("reorderLessons", () => {
+        it("appelle reorderLessons avec req.validated.body puis renvoie 200", async () => {
+            const reordered = [{ id: 20, position: 1 }, { id: 10, position: 2 }];
+            mockCourseService.reorderLessons.mockResolvedValue(reordered);
+
+            const validatedBody = { lessonIds: [20, 10] };
+            const request = {
+                params: { moduleId: "101" },
+                body: { lessonIds: [999] },
+                validated: { body: validatedBody },
+                auth: { userId: 10, sessionId: "sess-1", role: "TEACHER" }
+            } as unknown as Request;
+            const { response, status, json } = createResponse();
+            const next = vi.fn();
+
+            await controller.reorderLessons(request, response, next);
+
+            expect(mockCourseService.reorderLessons).toHaveBeenCalledWith(
+                101,
+                validatedBody,
+                request.auth
+            );
+            expect(status).toHaveBeenCalledWith(200);
+            expect(json).toHaveBeenCalledWith(reordered);
+        });
+    });
+
+    describe("deleteLesson", () => {
+        it("appelle deleteLesson et renvoie 204", async () => {
+            mockCourseService.deleteLesson.mockResolvedValue(undefined);
+
+            const request = {
+                params: { lessonId: "20" },
+                auth: { userId: 10, sessionId: "sess-1", role: "TEACHER" }
+            } as unknown as Request;
+            const { response, status, send } = createResponse();
+            const next = vi.fn();
+
+            await controller.deleteLesson(request, response, next);
+
+            expect(mockCourseService.deleteLesson).toHaveBeenCalledWith(20, request.auth);
+            expect(status).toHaveBeenCalledWith(204);
+            expect(send).toHaveBeenCalled();
         });
     });
 

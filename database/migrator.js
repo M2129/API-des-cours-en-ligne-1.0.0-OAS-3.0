@@ -1,5 +1,5 @@
 import { Umzug, SequelizeStorage } from "umzug";
-import { sequelize } from "../src/config/database.js";
+import { sequelize } from "../dist/config/database.js";
 
 // Migrations existantes
 import * as createUsers from "./migrations/001-create-users.js";
@@ -21,6 +21,12 @@ import * as addUuidToModules from "./migrations/014-add-uuid-to-modules.js";
 import * as createAuthTokens from "./migrations/015-create-auth-tokens.js";
 import * as addTargetEmailToAuthTokens from "./migrations/016-add-target-email-to-auth-tokens.js";
 import * as addSummaryAndLevelToCourses from "./migrations/017-add-summary-and-level-to-courses.js";
+import * as createLiveSessions from "./migrations/018-create-live-sessions.js";
+import * as createLiveJoinRequests from "./migrations/019-create-live-join-requests.js";
+import * as createLiveQuizzes from "./migrations/020-create-live-quizzes.js";
+import * as createLiveQuizResponses from "./migrations/021-create-live-quiz-responses.js";
+import * as createLiveAttendances from "./migrations/022-create-live-attendances.js";
+import * as createLiveGuestRequests from "./migrations/023-create-live-guest-requests.js";
 
 // Stockage de l'historique des migrations
 export const storage = new SequelizeStorage({
@@ -181,6 +187,60 @@ export const migrator = new Umzug({
             },
             down: async ({ context }) => {
                 await addSummaryAndLevelToCourses.down({ context });
+            }
+        },
+        {
+            name: "018-create-live-sessions.js",
+            up: async ({ context }) => {
+                await createLiveSessions.up({ context });
+            },
+            down: async ({ context }) => {
+                await createLiveSessions.down({ context });
+            }
+        },
+        {
+            name: "019-create-live-join-requests.js",
+            up: async ({ context }) => {
+                await createLiveJoinRequests.up({ context });
+            },
+            down: async ({ context }) => {
+                await createLiveJoinRequests.down({ context });
+            }
+        },
+        {
+            name: "020-create-live-quizzes.js",
+            up: async ({ context }) => {
+                await createLiveQuizzes.up({ context });
+            },
+            down: async ({ context }) => {
+                await createLiveQuizzes.down({ context });
+            }
+        },
+        {
+            name: "021-create-live-quiz-responses.js",
+            up: async ({ context }) => {
+                await createLiveQuizResponses.up({ context });
+            },
+            down: async ({ context }) => {
+                await createLiveQuizResponses.down({ context });
+            }
+        },
+        {
+            name: "022-create-live-attendances.js",
+            up: async ({ context }) => {
+                await createLiveAttendances.up({ context });
+            },
+            down: async ({ context }) => {
+                await createLiveAttendances.down({ context });
+            }
+        },
+        {
+            name: "023-create-live-guest-requests.js",
+            up: async ({ context }) => {
+                await createLiveGuestRequests.up({ context });
+            },
+            down: async ({ context }) => {
+                await createLiveGuestRequests.down({ context });
             }
         }
     ],

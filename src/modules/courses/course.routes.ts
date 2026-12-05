@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { env } from "../../config/env.js";
 import { authenticate } from "../../middlewares/auth.middleware.js";
 import { authorize } from "../../middlewares/authorize.middleware.js";
 import { optionalAuthenticate } from "../../middlewares/optional-auth.middleware.js";
@@ -19,17 +20,20 @@ import {
     createCourseSchema,
     createLessonSchema,
     createModuleSchema,
+    lessonIdParamSchema,
+    listCoursesQuerySchema,
     moduleIdParamSchema,
-    paginationSchema,
-    testCourseIdParamSchema,
+    reorderLessonsSchema,
+    reorderModulesSchema,
     updateCourseSchema,
-    updateTestCourseSchema
+    updateLessonSchema,
+    updateModuleSchema
 } from "./course.schema.js";
 import { courseController } from "./course.controller.js";
 
 const router = Router();
 
-router.get("/", optionalAuthenticate, validateQuery(paginationSchema), courseController.listCourses);
+router.get("/", optionalAuthenticate, validateQuery(listCoursesQuerySchema), courseController.listCourses);
 
 router.post(
     "/",
@@ -47,6 +51,58 @@ router.post(
     validateParams(moduleIdParamSchema),
     validateBody(createLessonSchema),
     courseController.addLesson
+);
+
+router.patch(
+    "/modules/:moduleId/lessons/reorder",
+    authenticate,
+    authorize("ADMIN", "TEACHER"),
+    validateParams(moduleIdParamSchema),
+    validateBody(reorderLessonsSchema),
+    courseController.reorderLessons
+);
+
+router.patch(
+    "/modules/:moduleId",
+    authenticate,
+    authorize("ADMIN", "TEACHER"),
+    validateParams(moduleIdParamSchema),
+    validateBody(updateModuleSchema),
+    courseController.updateModule
+);
+
+router.delete(
+    "/modules/:moduleId",
+    authenticate,
+    authorize("ADMIN", "TEACHER"),
+    validateParams(moduleIdParamSchema),
+    courseController.deleteModule
+);
+
+router.patch(
+    "/lessons/:lessonId",
+    authenticate,
+    authorize("ADMIN", "TEACHER"),
+    validateParams(lessonIdParamSchema),
+    validateBody(updateLessonSchema),
+    courseController.updateLesson
+);
+
+router.delete(
+    "/lessons/:lessonId",
+    authenticate,
+    authorize("ADMIN", "TEACHER"),
+    validateParams(lessonIdParamSchema),
+    courseController.deleteLesson
+);
+
+router.patch(
+    "/:id/modules/reorder",
+    authenticate,
+    authorize("ADMIN", "TEACHER"),
+    validateParams(courseIdParamSchema),
+    validateBody(reorderModulesSchema),
+    courseController.reorderModules
 );
 
 router.get(
@@ -106,23 +162,16 @@ router.post(
     selfEnroll
 );
 
-router.post(
-    ["/test/courses/:id/enrolls", "/test/courses/:idCours/enrolls"],
-    authenticate,
-    authorize("ADMIN", "TEACHER"),
-    validateParams(courseIdOrIdCoursParamSchema),
-    validateBody(bulkEnrollSchema),
-    bulkEnroll
-);
-
-router.patch(
-    ["/test/courses/:idCours", "/test/courses/:id"],
-    authenticate,
-    authorize("ADMIN", "TEACHER"),
-    validateParams(testCourseIdParamSchema),
-    validateBody(updateTestCourseSchema),
-    courseController.updateTestCourse
-);
+if (env.nodeEnv !== "production") {
+    router.post(
+        ["/test/courses/:id/enrolls", "/test/courses/:idCours/enrolls"],
+        authenticate,
+        authorize("ADMIN", "TEACHER"),
+        validateParams(courseIdOrIdCoursParamSchema),
+        validateBody(bulkEnrollSchema),
+        bulkEnroll
+    );
+}
 
 router.post(
     "/:id/modules",

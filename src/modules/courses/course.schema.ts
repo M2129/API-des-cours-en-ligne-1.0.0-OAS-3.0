@@ -13,6 +13,10 @@ export const moduleIdParamSchema = z.object({
     moduleId: moduleIdSchema
 });
 
+export const lessonIdParamSchema = z.object({
+    lessonId: idOrUuidSchema
+});
+
 export const courseCategoryEnum = z.enum(["Dev", "Data", "other"]);
 export type CourseCategory = z.infer<typeof courseCategoryEnum>;
 
@@ -40,6 +44,33 @@ export const courseCategorySchema = z.preprocess(
     courseCategoryEnum
 );
 
+export const courseLevelEnum = z.enum(["starter", "intermediare", "advanced"]);
+export type CourseLevel = z.infer<typeof courseLevelEnum>;
+
+export const courseLevelSchema = z.preprocess((val) => {
+    if (val === undefined || val === null || val === "") return undefined;
+    if (typeof val === "string") {
+        const lower = val.trim().toLowerCase();
+        if (lower === "") return undefined;
+        if (lower === "intermédiaire") return "intermediare";
+        return lower;
+    }
+    return val;
+}, courseLevelEnum);
+
+export const courseSortEnum = z.enum(["recent", "oldest", "title"]);
+export type CourseSort = z.infer<typeof courseSortEnum>;
+
+export const courseSortSchema = z.preprocess((val) => {
+    if (val === undefined || val === null || val === "") return undefined;
+    if (typeof val === "string") {
+        const lower = val.trim().toLowerCase();
+        if (lower === "") return undefined;
+        return lower;
+    }
+    return val;
+}, courseSortEnum);
+
 export const createCourseSchema = z.object({
     title: z.string({ message: "Le titre est obligatoire" })
         .trim()
@@ -50,7 +81,14 @@ export const createCourseSchema = z.object({
         .trim()
         .optional(),
 
+    summary: z.string()
+        .trim()
+        .optional(),
+
     category: courseCategorySchema
+        .optional(),
+
+    level: courseLevelSchema
         .optional()
 });
 
@@ -79,21 +117,30 @@ export const updateCourseSchema = z.object({
         .trim()
         .optional(),
 
+    summary: z.string()
+        .trim()
+        .optional(),
+
     category: courseCategorySchema
+        .optional(),
+
+    level: courseLevelSchema
         .optional(),
 
     status: z.never({
         message: "Le statut ne peut pas être modifié via cette route"
     }).optional()
 }).refine(
-    (data) => data.title !== undefined || data.description !== undefined || data.category !== undefined,
+    (data) =>
+        data.title !== undefined ||
+        data.description !== undefined ||
+        data.summary !== undefined ||
+        data.category !== undefined ||
+        data.level !== undefined,
     {
-        message: "Au moins un champ (titre ou description) doit être fourni"
+        message: "Au moins un champ doit être fourni"
     }
 );
-
-export const courseLevelEnum = z.enum(["starter", "intermediare", "advanced"]);
-export type CourseLevel = z.infer<typeof courseLevelEnum>;
 
 export const testCourseIdParamSchema = z
     .object({
@@ -175,6 +222,24 @@ export const createModuleSchema = z.object({
         .optional()
 });
 
+export const updateModuleSchema = z.object({
+    title: z.string()
+        .trim()
+        .min(1, "Le titre du module ne peut pas être vide")
+        .max(255, "Le titre ne peut pas dépasser 255 caractères")
+        .optional(),
+
+    description: z.string()
+        .trim()
+        .nullable()
+        .optional()
+}).refine(
+    (data) => data.title !== undefined || data.description !== undefined,
+    {
+        message: "Au moins un champ (titre ou description) doit être fourni"
+    }
+);
+
 export const createLessonSchema = z.object({
     title: z.string({ message: "Le titre de la leçon est obligatoire" })
         .trim()
@@ -189,6 +254,40 @@ export const createLessonSchema = z.object({
         .int("La position doit être un entier")
         .positive("La position doit être un entier strictement positif")
         .optional()
+});
+
+export const updateLessonSchema = z.object({
+    title: z.string()
+        .trim()
+        .min(1, "Le titre de la leçon ne peut pas être vide")
+        .max(255, "Le titre ne peut pas dépasser 255 caractères")
+        .optional(),
+
+    content: z.string()
+        .trim()
+        .min(1, "Le contenu de la leçon ne peut pas être vide")
+        .optional()
+}).refine(
+    (data) => data.title !== undefined || data.content !== undefined,
+    {
+        message: "Au moins un champ (titre ou contenu) doit être fourni"
+    }
+);
+
+export const reorderModulesSchema = z.object({
+    moduleIds: z
+        .array(idOrUuidSchema, {
+            message: "moduleIds doit être un tableau d'identifiants valides"
+        })
+        .min(1, "moduleIds doit contenir au moins un identifiant")
+});
+
+export const reorderLessonsSchema = z.object({
+    lessonIds: z
+        .array(idOrUuidSchema, {
+            message: "lessonIds doit être un tableau d'identifiants valides"
+        })
+        .min(1, "lessonIds doit contenir au moins un identifiant")
 });
 
 export const paginationSchema = z.object({
@@ -208,10 +307,24 @@ export const paginationSchema = z.object({
         .default(10)
 });
 
+export const listCoursesQuerySchema = paginationSchema.extend({
+    search: z.string().optional(),
+    q: z.string().optional(),
+    category: courseCategorySchema.optional(),
+    level: courseLevelSchema.optional(),
+    sort: courseSortSchema.optional()
+});
+
 export type PaginationInput = z.infer<typeof paginationSchema>;
+export type ListCoursesQueryInput = z.infer<typeof listCoursesQuerySchema>;
 export type CourseIdParam = z.infer<typeof courseIdParamSchema>;
 export type ModuleIdParam = z.infer<typeof moduleIdParamSchema>;
+export type LessonIdParam = z.infer<typeof lessonIdParamSchema>;
 export type CreateCourseInput = z.infer<typeof createCourseSchema>;
 export type UpdateCourseInput = z.infer<typeof updateCourseSchema>;
 export type CreateModuleInput = z.infer<typeof createModuleSchema>;
+export type UpdateModuleInput = z.infer<typeof updateModuleSchema>;
 export type CreateLessonInput = z.infer<typeof createLessonSchema>;
+export type UpdateLessonInput = z.infer<typeof updateLessonSchema>;
+export type ReorderModulesInput = z.infer<typeof reorderModulesSchema>;
+export type ReorderLessonsInput = z.infer<typeof reorderLessonsSchema>;

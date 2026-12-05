@@ -1,4 +1,5 @@
 import type { OpenAPIV3 } from "openapi-types";
+import { env } from "./env.js";
 
 export const swaggerDocument: OpenAPIV3.Document = {
     openapi: "3.0.3",
@@ -11,8 +12,11 @@ export const swaggerDocument: OpenAPIV3.Document = {
 
     servers: [
         {
-            url: "http://localhost:3000",
-            description: "Serveur local de développement"
+            url: env.apiPublicUrl,
+            description:
+                env.nodeEnv === "production"
+                    ? "Serveur de production"
+                    : "Serveur local de développement"
         }
     ],
 
@@ -1511,7 +1515,7 @@ export const swaggerDocument: OpenAPIV3.Document = {
             get: {
                 tags: ["Cours"],
                 summary: "Lister les cours accessibles",
-                description: "Retourne les cours publiés (ou tous pour un ADMIN). Supporte la pagination avec les paramètres de query `page` et `limit`.",
+                description: "Retourne les cours publiés (ou tous pour un ADMIN). Supporte la pagination (`page`, `limit`), la recherche (`search`, `q`), les filtres (`category`, `level`) et le tri (`sort`).",
                 parameters: [{
                     name: "page",
                     in: "query",
@@ -1522,6 +1526,31 @@ export const swaggerDocument: OpenAPIV3.Document = {
                     in: "query",
                     required: false,
                     schema: { type: "integer", minimum: 1, maximum: 100, default: 10, description: "Nombre de cours par page" }
+                }, {
+                    name: "search",
+                    in: "query",
+                    required: false,
+                    schema: { type: "string", description: "Terme de recherche (titre, description, résumé)" }
+                }, {
+                    name: "q",
+                    in: "query",
+                    required: false,
+                    schema: { type: "string", description: "Alias de search" }
+                }, {
+                    name: "category",
+                    in: "query",
+                    required: false,
+                    schema: { type: "string", enum: ["Dev", "Data", "other", "1", "2", "3"] }
+                }, {
+                    name: "level",
+                    in: "query",
+                    required: false,
+                    schema: { type: "string", enum: ["starter", "intermediare", "advanced"] }
+                }, {
+                    name: "sort",
+                    in: "query",
+                    required: false,
+                    schema: { type: "string", enum: ["recent", "oldest", "title"], default: "recent" }
                 }],
                 responses: {
                     "200": {
@@ -1675,45 +1704,6 @@ export const swaggerDocument: OpenAPIV3.Document = {
                             }
                         }
                     }
-                }
-            }
-        },
-
-        "/api/test/courses/{idCours}": {
-            patch: {
-                tags: ["Cours"],
-                summary: "Modifier partiellement un cours (test)",
-                description: "Permet au professeur propriétaire ou à l'administrateur de modifier partiellement un cours (1 à 3 champs parmi title, description, summary, level). Le cours passe automatiquement en brouillon (DRAFT).",
-                security: [{ bearerAuth: [] }],
-                parameters: [{
-                    name: "idCours",
-                    in: "path",
-                    required: true,
-                    description: "Identifiant UUID du cours",
-                    schema: { type: "string", format: "uuid" }
-                }],
-                requestBody: {
-                    required: true,
-                    content: {
-                        "application/json": {
-                            schema: {
-                                type: "object",
-                                properties: {
-                                    title: { type: "string", minLength: 1, maxLength: 255 },
-                                    description: { type: "string" },
-                                    summary: { type: "string" },
-                                    level: { type: "string", enum: ["starter", "intermediare", "advanced"] }
-                                }
-                            }
-                        }
-                    }
-                },
-                responses: {
-                    "200": { description: "Cours modifié avec succès, passé en DRAFT" },
-                    "400": { description: "UUID invalide, nombre de champs incorrect (<1 ou >3), champ non autorisé ou niveau invalide" },
-                    "401": { description: "Non authentifié" },
-                    "403": { description: "Non autorisé (professeur ne possédant pas le cours ou rôle non autorisé)" },
-                    "404": { description: "Cours introuvable" }
                 }
             }
         },
@@ -2187,6 +2177,256 @@ export const swaggerDocument: OpenAPIV3.Document = {
             }
         },
 
+        "/api/courses/modules/{moduleId}": {
+            patch: {
+                tags: ["Cours"],
+                summary: "Modifier un module",
+                description: "Permet au professeur propriétaire du cours ou à un administrateur de modifier le titre ou la description d'un module. Interdit si le cours parent est ARCHIVED.",
+                security: [{ bearerAuth: [] }],
+                parameters: [
+                    {
+                        name: "moduleId",
+                        in: "path",
+                        required: true,
+                        description: "Identifiant public du module (entier strictement positif ou UUID v4)",
+                        schema: {
+                            oneOf: [
+                                { type: "integer", minimum: 1, example: 1 },
+                                { type: "string", format: "uuid" }
+                            ]
+                        }
+                    }
+                ],
+                requestBody: {
+                    required: true,
+                    content: {
+                        "application/json": {
+                            schema: {
+                                type: "object",
+                                properties: {
+                                    title: { type: "string", minLength: 1, maxLength: 255 },
+                                    description: { type: "string", nullable: true }
+                                }
+                            }
+                        }
+                    }
+                },
+                responses: {
+                    "200": { description: "Module mis à jour avec succès" },
+                    "400": { description: "Données invalides ou cours parent archivé" },
+                    "401": { description: "Non authentifié" },
+                    "403": { description: "Accès interdit" },
+                    "404": { description: "Module ou cours parent introuvable" }
+                }
+            },
+            delete: {
+                tags: ["Cours"],
+                summary: "Supprimer un module",
+                description: "Permet au professeur propriétaire ou à un administrateur de supprimer un module uniquement si le cours parent n'est pas ARCHIVED, ne possède aucune inscription et si aucune leçon du module ne possède d'entrée dans LessonProgress. Renormalise les positions des modules restants de 1 à N.",
+                security: [{ bearerAuth: [] }],
+                parameters: [
+                    {
+                        name: "moduleId",
+                        in: "path",
+                        required: true,
+                        description: "Identifiant public du module (entier strictement positif ou UUID v4)",
+                        schema: {
+                            oneOf: [
+                                { type: "integer", minimum: 1, example: 1 },
+                                { type: "string", format: "uuid" }
+                            ]
+                        }
+                    }
+                ],
+                responses: {
+                    "204": { description: "Module supprimé avec succès" },
+                    "400": { description: "Identifiant invalide ou cours parent archivé" },
+                    "401": { description: "Non authentifié" },
+                    "403": { description: "Accès interdit" },
+                    "404": { description: "Module ou cours parent introuvable" },
+                    "409": { description: "Suppression impossible : le cours possède des inscriptions ou une leçon possède des progressions" }
+                }
+            }
+        },
+
+        "/api/courses/lessons/{lessonId}": {
+            patch: {
+                tags: ["Cours"],
+                summary: "Modifier une leçon",
+                description: "Permet au professeur propriétaire du cours ou à un administrateur de modifier le titre ou le contenu d'une leçon. Interdit si le cours parent est ARCHIVED.",
+                security: [{ bearerAuth: [] }],
+                parameters: [
+                    {
+                        name: "lessonId",
+                        in: "path",
+                        required: true,
+                        description: "Identifiant public de la leçon (entier strictement positif ou UUID v4)",
+                        schema: {
+                            oneOf: [
+                                { type: "integer", minimum: 1, example: 1 },
+                                { type: "string", format: "uuid" }
+                            ]
+                        }
+                    }
+                ],
+                requestBody: {
+                    required: true,
+                    content: {
+                        "application/json": {
+                            schema: {
+                                type: "object",
+                                properties: {
+                                    title: { type: "string", minLength: 1, maxLength: 255 },
+                                    content: { type: "string", minLength: 1 }
+                                }
+                            }
+                        }
+                    }
+                },
+                responses: {
+                    "200": { description: "Leçon mise à jour avec succès" },
+                    "400": { description: "Données invalides ou cours parent archivé" },
+                    "401": { description: "Non authentifié" },
+                    "403": { description: "Accès interdit" },
+                    "404": { description: "Leçon, module parent ou cours parent introuvable" }
+                }
+            },
+            delete: {
+                tags: ["Cours"],
+                summary: "Supprimer une leçon",
+                description: "Permet au professeur propriétaire ou à un administrateur de supprimer une leçon uniquement si le cours parent n'est pas ARCHIVED, ne possède aucune inscription et si la leçon ne possède aucune entrée dans LessonProgress. Renormalise les positions restantes de 1 à N.",
+                security: [{ bearerAuth: [] }],
+                parameters: [
+                    {
+                        name: "lessonId",
+                        in: "path",
+                        required: true,
+                        description: "Identifiant public de la leçon (entier strictement positif ou UUID v4)",
+                        schema: {
+                            oneOf: [
+                                { type: "integer", minimum: 1, example: 1 },
+                                { type: "string", format: "uuid" }
+                            ]
+                        }
+                    }
+                ],
+                responses: {
+                    "204": { description: "Leçon supprimée et positions restantes renormalisées" },
+                    "400": { description: "Identifiant invalide ou cours parent archivé" },
+                    "401": { description: "Non authentifié" },
+                    "403": { description: "Accès interdit" },
+                    "404": { description: "Leçon, module parent ou cours parent introuvable" },
+                    "409": { description: "Conflit : le cours possède des inscriptions ou la leçon possède des progressions" }
+                }
+            }
+        },
+
+        "/api/courses/{id}/modules/reorder": {
+            patch: {
+                tags: ["Cours"],
+                summary: "Réordonner les modules d'un cours",
+                description: "Permet au professeur propriétaire ou à un administrateur de réordonner de manière atomique tous les modules d'un cours (positions contiguës 1..N). Interdit si le cours est ARCHIVED.",
+                security: [{ bearerAuth: [] }],
+                parameters: [
+                    {
+                        name: "id",
+                        in: "path",
+                        required: true,
+                        description: "Identifiant public du cours (entier strictement positif ou UUID v4)",
+                        schema: {
+                            oneOf: [
+                                { type: "integer", minimum: 1, example: 1 },
+                                { type: "string", format: "uuid" }
+                            ]
+                        }
+                    }
+                ],
+                requestBody: {
+                    required: true,
+                    content: {
+                        "application/json": {
+                            schema: {
+                                type: "object",
+                                required: ["moduleIds"],
+                                properties: {
+                                    moduleIds: {
+                                        type: "array",
+                                        minItems: 1,
+                                        items: {
+                                            oneOf: [
+                                                { type: "integer", minimum: 1 },
+                                                { type: "string", format: "uuid" }
+                                            ]
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                responses: {
+                    "200": { description: "Modules réordonnés avec succès" },
+                    "400": { description: "Liste invalide (doublon, manquant, étranger) ou cours archivé" },
+                    "401": { description: "Non authentifié" },
+                    "403": { description: "Accès interdit" },
+                    "404": { description: "Cours introuvable" }
+                }
+            }
+        },
+
+        "/api/courses/modules/{moduleId}/lessons/reorder": {
+            patch: {
+                tags: ["Cours"],
+                summary: "Réordonner les leçons d'un module",
+                description: "Permet au professeur propriétaire ou à un administrateur de réordonner de manière atomique toutes les leçons d'un module (positions contiguës 1..N). Interdit si le cours parent est ARCHIVED.",
+                security: [{ bearerAuth: [] }],
+                parameters: [
+                    {
+                        name: "moduleId",
+                        in: "path",
+                        required: true,
+                        description: "Identifiant public du module (entier strictement positif ou UUID v4)",
+                        schema: {
+                            oneOf: [
+                                { type: "integer", minimum: 1, example: 1 },
+                                { type: "string", format: "uuid" }
+                            ]
+                        }
+                    }
+                ],
+                requestBody: {
+                    required: true,
+                    content: {
+                        "application/json": {
+                            schema: {
+                                type: "object",
+                                required: ["lessonIds"],
+                                properties: {
+                                    lessonIds: {
+                                        type: "array",
+                                        minItems: 1,
+                                        items: {
+                                            oneOf: [
+                                                { type: "integer", minimum: 1 },
+                                                { type: "string", format: "uuid" }
+                                            ]
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                responses: {
+                    "200": { description: "Leçons réordonnées avec succès" },
+                    "400": { description: "Liste invalide (doublon, manquant, étranger) ou cours parent archivé" },
+                    "401": { description: "Non authentifié" },
+                    "403": { description: "Accès interdit" },
+                    "404": { description: "Module ou cours parent introuvable" }
+                }
+            }
+        },
+
         "/api/students/prof/{idProf}": {
             get: {
                 tags: ["Inscriptions"],
@@ -2293,6 +2533,80 @@ export const swaggerDocument: OpenAPIV3.Document = {
             }
         },
 
+        "/api/enrollments/{enrollmentId}/progress": {
+            get: {
+                tags: ["Inscriptions"],
+                summary: "Récupérer la progression des leçons d'une inscription",
+                description: "Permet à un apprenant authentifié de consulter la progression des leçons pour l'une de ses propres inscriptions. Accepte un identifiant numérique ou un UUID valide pour l'inscription.",
+                security: [{ bearerAuth: [] }],
+                parameters: [
+                    {
+                        name: "enrollmentId",
+                        in: "path",
+                        required: true,
+                        description: "Identifiant public de l'inscription (entier strictement positif ou UUID v4 valide)",
+                        schema: {
+                            oneOf: [
+                                { type: "integer", minimum: 1, example: 12, description: "Identifiant numérique (ID)" },
+                                { type: "string", format: "uuid", example: "550e8400-e29b-41d4-a716-446655440000", description: "Identifiant UUID v4" }
+                            ]
+                        }
+                    }
+                ],
+                responses: {
+                    "200": {
+                        description: "Progression de l'inscription récupérée",
+                        content: {
+                            "application/json": {
+                                schema: {
+                                    type: "object",
+                                    properties: {
+                                        enrollmentId: { type: "integer", example: 12 },
+                                        enrollmentUuid: { type: "string", format: "uuid", example: "550e8400-e29b-41d4-a716-446655440000" },
+                                        courseId: { type: "integer", example: 15 },
+                                        progress: {
+                                            type: "array",
+                                            items: {
+                                                type: "object",
+                                                properties: {
+                                                    lessonId: { type: "integer", example: 3 },
+                                                    lessonUuid: { type: "string", format: "uuid", nullable: true, example: "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d" },
+                                                    isCompleted: { type: "boolean", example: true },
+                                                    completedAt: { type: "string", format: "date-time", nullable: true, example: "2026-11-30T09:00:00.000Z" }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        description: "Identifiant d'inscription mal formé",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/ApiError" }
+                            }
+                        }
+                    },
+                    "401": {
+                        description: "Non authentifié"
+                    },
+                    "403": {
+                        description: "Accès interdit : seuls les apprenants peuvent consulter leur propre progression"
+                    },
+                    "404": {
+                        description: "Inscription introuvable",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/ApiError" }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+
         "/api/enrollments/{enrollmentId}/lessons/{lessonId}/progress": {
             put: {
                 tags: ["Inscriptions"],
@@ -2366,6 +2680,573 @@ export const swaggerDocument: OpenAPIV3.Document = {
                             }
                         }
                     }
+                }
+            }
+        },
+
+        "/api/learners/top/{rang}": {
+            get: {
+                tags: ["Inscriptions"],
+                summary: "Top des étudiants suivant le plus de cours",
+                description: "Retourne le classement (top N) des étudiants qui suivent le plus de cours. Réservé aux administrateurs et enseignants. Le paramètre rang doit être un entier positif inférieur ou égal à 10.",
+                security: [{ bearerAuth: [] }],
+                parameters: [
+                    {
+                        name: "rang",
+                        in: "path",
+                        required: true,
+                        description: "Rang/nombre maximal d'étudiants à retourner (entier positif <= 10)",
+                        schema: {
+                            type: "integer",
+                            minimum: 1,
+                            maximum: 10,
+                            example: 3
+                        }
+                    }
+                ],
+                responses: {
+                    "200": {
+                        description: "Liste du top des étudiants",
+                        content: {
+                            "application/json": {
+                                schema: {
+                                    type: "array",
+                                    items: {
+                                        type: "object",
+                                        properties: {
+                                            nom: {
+                                                type: "string",
+                                                example: "Alice Dupont",
+                                                description: "Nom de l'étudiant"
+                                            },
+                                            firstName: {
+                                                type: "string",
+                                                example: "Alice",
+                                                description: "Prénom de l'étudiant"
+                                            },
+                                            lastName: {
+                                                type: "string",
+                                                example: "Dupont",
+                                                description: "Nom de famille de l'étudiant"
+                                            },
+                                            nombreFoisInscrit: {
+                                                type: "integer",
+                                                example: 5,
+                                                description: "Nombre de cours auxquels l'étudiant est inscrit"
+                                            },
+                                            courseCount: {
+                                                type: "integer",
+                                                example: 5,
+                                                description: "Nombre de cours auxquels l'étudiant est inscrit"
+                                            }
+                                        },
+                                        required: ["nom", "nombreFoisInscrit"]
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        description: "Rang invalide (non entier, non positif ou supérieur à 10)",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/ApiError" }
+                            }
+                        }
+                    },
+                    "401": {
+                        description: "Non authentifié"
+                    },
+                    "403": {
+                        description: "Accès interdit : réservé aux administrateurs et enseignants"
+                    }
+                }
+            }
+        },
+
+        "/api/lives": {
+            post: {
+                tags: ["Lives"],
+                summary: "Démarrer une session live (TEACHER uniquement)",
+                description: "Permet à un enseignant actif de démarrer un live pour l'un de ses propres cours non archivés. Retourne la session, le jeton LiveKit du professeur et le publicToken brut si un lien public est activé.",
+                security: [{ bearerAuth: [] }],
+                requestBody: {
+                    required: true,
+                    content: {
+                        "application/json": {
+                            schema: {
+                                type: "object",
+                                required: ["courseId"],
+                                properties: {
+                                    courseId: {
+                                        oneOf: [
+                                            { type: "integer", minimum: 1 },
+                                            { type: "string", format: "uuid" }
+                                        ]
+                                    },
+                                    title: { type: "string", minLength: 1, maxLength: 255 },
+                                    accessMode: {
+                                        type: "string",
+                                        enum: ["ENROLLED_ONLY", "PUBLIC_DIRECT", "PUBLIC_WAITING_ROOM"],
+                                        default: "ENROLLED_ONLY"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                responses: {
+                    "201": { description: "Session live démarrée avec jeton LiveKit" },
+                    "400": { description: "Données invalides ou cours archivé" },
+                    "401": { description: "Non authentifié" },
+                    "403": { description: "Accès interdit (rôle non TEACHER, compte inactif ou cours d'un autre enseignant)" },
+                    "404": { description: "Cours introuvable" },
+                    "409": { description: "Un live est déjà actif pour ce cours" },
+                    "503": { description: "LiveKit non configuré" }
+                }
+            }
+        },
+
+        "/api/lives/active": {
+            get: {
+                tags: ["Lives"],
+                summary: "Lister les lives actifs selon le rôle",
+                description: "TEACHER : ses propres lives actifs ; ADMIN : tous les lives actifs ; LEARNER : uniquement les lives des cours auxquels il est inscrit (sans exposer de lien secret).",
+                security: [{ bearerAuth: [] }],
+                responses: {
+                    "200": { description: "Liste des sessions live actives" },
+                    "401": { description: "Non authentifié" }
+                }
+            }
+        },
+
+        "/api/lives/{uuid}": {
+            get: {
+                tags: ["Lives"],
+                summary: "Consulter les détails d'un live (ADMIN ou TEACHER propriétaire)",
+                description: "Permet la supervision par un ADMIN (tout live) ou le TEACHER propriétaire. Ne retourne jamais le hash du lien public.",
+                security: [{ bearerAuth: [] }],
+                parameters: [
+                    {
+                        name: "uuid",
+                        in: "path",
+                        required: true,
+                        schema: { type: "string", format: "uuid" }
+                    }
+                ],
+                responses: {
+                    "200": { description: "Détails du live" },
+                    "400": { description: "UUID invalide" },
+                    "401": { description: "Non authentifié" },
+                    "403": { description: "Accès interdit" },
+                    "404": { description: "Session live introuvable" }
+                }
+            }
+        },
+
+        "/api/lives/{uuid}/join": {
+            post: {
+                tags: ["Lives"],
+                summary: "Rejoindre une session live ou demander l'accès",
+                description: "Vérifie l'état LIVE, le rôle et le mode d'accès (ENROLLED_ONLY, PUBLIC_DIRECT, PUBLIC_WAITING_ROOM). Un ADMIN reçoit un jeton d'observation seule. En PUBLIC_WAITING_ROOM, crée/retourne une demande PENDING sans jeton tant qu'elle n'est pas APPROVED.",
+                security: [{ bearerAuth: [] }],
+                parameters: [
+                    {
+                        name: "uuid",
+                        in: "path",
+                        required: true,
+                        schema: { type: "string", format: "uuid" }
+                    },
+                    {
+                        name: "x-live-public-token",
+                        in: "header",
+                        required: false,
+                        schema: { type: "string" }
+                    }
+                ],
+                requestBody: {
+                    required: false,
+                    content: {
+                        "application/json": {
+                            schema: {
+                                type: "object",
+                                properties: {
+                                    publicToken: { type: "string" }
+                                }
+                            }
+                        }
+                    }
+                },
+                responses: {
+                    "200": { description: "Accès accordé avec jeton LiveKit (status JOINED) ou mise en attente (status PENDING)" },
+                    "400": { description: "Paramètres invalides" },
+                    "401": { description: "Non authentifié" },
+                    "403": { description: "Accès refusé (non inscrit, lien public désactivé/invalide, demande refusée)" },
+                    "404": { description: "Session live introuvable" },
+                    "409": { description: "Live terminé" },
+                    "503": { description: "LiveKit non configuré" }
+                }
+            }
+        },
+
+        "/api/lives/{uuid}/requests": {
+            get: {
+                tags: ["Lives"],
+                summary: "Lister les demandes d'accès d'un live (TEACHER propriétaire)",
+                security: [{ bearerAuth: [] }],
+                parameters: [
+                    {
+                        name: "uuid",
+                        in: "path",
+                        required: true,
+                        schema: { type: "string", format: "uuid" }
+                    }
+                ],
+                responses: {
+                    "200": { description: "Liste des demandes d'accès" },
+                    "401": { description: "Non authentifié" },
+                    "403": { description: "Accès interdit" },
+                    "404": { description: "Session live introuvable" }
+                }
+            }
+        },
+
+        "/api/lives/{uuid}/requests/{requestUuid}": {
+            patch: {
+                tags: ["Lives"],
+                summary: "Accepter ou refuser une demande d'accès (TEACHER propriétaire)",
+                security: [{ bearerAuth: [] }],
+                parameters: [
+                    {
+                        name: "uuid",
+                        in: "path",
+                        required: true,
+                        schema: { type: "string", format: "uuid" }
+                    },
+                    {
+                        name: "requestUuid",
+                        in: "path",
+                        required: true,
+                        schema: { type: "string", format: "uuid" }
+                    }
+                ],
+                requestBody: {
+                    required: true,
+                    content: {
+                        "application/json": {
+                            schema: {
+                                type: "object",
+                                required: ["decision"],
+                                properties: {
+                                    decision: { type: "string", enum: ["APPROVED", "REJECTED"] }
+                                }
+                            }
+                        }
+                    }
+                },
+                responses: {
+                    "200": { description: "Demande mise à jour" },
+                    "400": { description: "Décision ou UUID invalide" },
+                    "401": { description: "Non authentifié" },
+                    "403": { description: "Accès interdit" },
+                    "404": { description: "Session live ou demande introuvable" },
+                    "409": { description: "Ce live est terminé" }
+                }
+            }
+        },
+
+        "/api/lives/{uuid}/public-link": {
+            patch: {
+                tags: ["Lives"],
+                summary: "Activer ou désactiver le lien public d'un live (TEACHER propriétaire)",
+                description: "Désactiver le lien bloque les nouvelles entrées/demandes publiques sans expulser les participants déjà connectés. Réactiver régénère un nouveau secret.",
+                security: [{ bearerAuth: [] }],
+                parameters: [
+                    {
+                        name: "uuid",
+                        in: "path",
+                        required: true,
+                        schema: { type: "string", format: "uuid" }
+                    }
+                ],
+                requestBody: {
+                    required: true,
+                    content: {
+                        "application/json": {
+                            schema: {
+                                type: "object",
+                                required: ["enabled"],
+                                properties: {
+                                    enabled: { type: "boolean" }
+                                }
+                            }
+                        }
+                    }
+                },
+                responses: {
+                    "200": { description: "État du lien public mis à jour" },
+                    "400": { description: "Live en mode ENROLLED_ONLY ou données invalides" },
+                    "401": { description: "Non authentifié" },
+                    "403": { description: "Accès interdit" },
+                    "404": { description: "Session live introuvable" },
+                    "409": { description: "Ce live est terminé" }
+                }
+            }
+        },
+
+        "/api/lives/{uuid}/end": {
+            post: {
+                tags: ["Lives"],
+                summary: "Terminer une session live (TEACHER propriétaire uniquement)",
+                description: "Marque le live comme ENDED en base et ferme la room LiveKit.",
+                security: [{ bearerAuth: [] }],
+                parameters: [
+                    {
+                        name: "uuid",
+                        in: "path",
+                        required: true,
+                        schema: { type: "string", format: "uuid" }
+                    }
+                ],
+                responses: {
+                    "200": { description: "Live terminé" },
+                    "401": { description: "Non authentifié" },
+                    "403": { description: "Accès interdit" },
+                    "404": { description: "Session live introuvable" },
+                    "409": { description: "Ce live est déjà terminé" },
+                    "503": { description: "Erreur LiveKit lors de la fermeture" }
+                }
+            }
+        },
+
+        "/api/lives/{uuid}/quizzes": {
+            get: {
+                tags: ["Lives - QCM"],
+                summary: "Lister les QCM d'un live",
+                description: "Enseignant propriétaire, apprenant autorisé (selon ENROLLED_ONLY, PUBLIC_DIRECT ou PUBLIC_WAITING_ROOM) ou ADMIN en lecture seule. Ne divulgue jamais la bonne réponse ni les statistiques aux apprenants avant publication.",
+                security: [{ bearerAuth: [] }],
+                parameters: [
+                    { name: "uuid", in: "path", required: true, schema: { type: "string", format: "uuid" } },
+                    { name: "x-live-public-token", in: "header", required: false, schema: { type: "string" } }
+                ],
+                responses: {
+                    "200": { description: "Liste des QCM du live" },
+                    "401": { description: "Non authentifié" },
+                    "403": { description: "Accès refusé" },
+                    "404": { description: "Session live introuvable" }
+                }
+            },
+            post: {
+                tags: ["Lives - QCM"],
+                summary: "Créer et ouvrir un QCM en direct (TEACHER propriétaire)",
+                description: "Crée un QCM OPEN sur un live LIVE. Un seul QCM OPEN est autorisé simultanément par live.",
+                security: [{ bearerAuth: [] }],
+                parameters: [
+                    { name: "uuid", in: "path", required: true, schema: { type: "string", format: "uuid" } }
+                ],
+                requestBody: {
+                    required: true,
+                    content: {
+                        "application/json": {
+                            schema: {
+                                type: "object",
+                                required: ["question", "options", "correctOptionIndex"],
+                                properties: {
+                                    question: { type: "string", minLength: 1, maxLength: 500 },
+                                    options: {
+                                        type: "array",
+                                        minItems: 2,
+                                        maxItems: 6,
+                                        items: { type: "string", minLength: 1, maxLength: 200 }
+                                    },
+                                    correctOptionIndex: { type: "integer", minimum: 0 }
+                                }
+                            }
+                        }
+                    }
+                },
+                responses: {
+                    "201": { description: "QCM créé" },
+                    "400": { description: "Données invalides" },
+                    "401": { description: "Non authentifié" },
+                    "403": { description: "Accès refusé" },
+                    "404": { description: "Session live introuvable" },
+                    "409": { description: "Live terminé ou un QCM est déjà ouvert" }
+                }
+            }
+        },
+
+        "/api/lives/{uuid}/quizzes/{quizUuid}/respond": {
+            post: {
+                tags: ["Lives - QCM"],
+                summary: "Répondre à un QCM en direct (LEARNER autorisé)",
+                description: "Enregistre une unique réponse pour l'apprenant authentifié. Ne divulgue pas isCorrect avant publication.",
+                security: [{ bearerAuth: [] }],
+                parameters: [
+                    { name: "uuid", in: "path", required: true, schema: { type: "string", format: "uuid" } },
+                    { name: "quizUuid", in: "path", required: true, schema: { type: "string", format: "uuid" } },
+                    { name: "x-live-public-token", in: "header", required: false, schema: { type: "string" } }
+                ],
+                requestBody: {
+                    required: true,
+                    content: {
+                        "application/json": {
+                            schema: {
+                                type: "object",
+                                required: ["selectedOptionIndex"],
+                                properties: {
+                                    selectedOptionIndex: { type: "integer", minimum: 0 },
+                                    publicToken: { type: "string" }
+                                }
+                            }
+                        }
+                    }
+                },
+                responses: {
+                    "201": { description: "Réponse enregistrée" },
+                    "400": { description: "Index ou données invalides" },
+                    "401": { description: "Non authentifié" },
+                    "403": { description: "Accès refusé" },
+                    "404": { description: "Live ou QCM introuvable" },
+                    "409": { description: "QCM clôturé ou réponse déjà soumise" }
+                }
+            }
+        },
+
+        "/api/lives/{uuid}/quizzes/{quizUuid}/close": {
+            patch: {
+                tags: ["Lives - QCM"],
+                summary: "Clôturer un QCM (TEACHER propriétaire)",
+                security: [{ bearerAuth: [] }],
+                parameters: [
+                    { name: "uuid", in: "path", required: true, schema: { type: "string", format: "uuid" } },
+                    { name: "quizUuid", in: "path", required: true, schema: { type: "string", format: "uuid" } }
+                ],
+                responses: {
+                    "200": { description: "QCM clôturé" },
+                    "401": { description: "Non authentifié" },
+                    "403": { description: "Accès refusé" },
+                    "404": { description: "Live ou QCM introuvable" },
+                    "409": { description: "QCM déjà clôturé" }
+                }
+            }
+        },
+
+        "/api/lives/{uuid}/quizzes/{quizUuid}/publish-results": {
+            patch: {
+                tags: ["Lives - QCM"],
+                summary: "Publier les résultats d'un QCM clôturé (TEACHER propriétaire)",
+                security: [{ bearerAuth: [] }],
+                parameters: [
+                    { name: "uuid", in: "path", required: true, schema: { type: "string", format: "uuid" } },
+                    { name: "quizUuid", in: "path", required: true, schema: { type: "string", format: "uuid" } }
+                ],
+                responses: {
+                    "200": { description: "Résultats publiés avec statistiques" },
+                    "400": { description: "Le QCM doit être clôturé avant publication" },
+                    "401": { description: "Non authentifié" },
+                    "403": { description: "Accès refusé" },
+                    "404": { description: "Live ou QCM introuvable" }
+                }
+            }
+        },
+
+        "/api/lives/{uuid}/attendance": {
+            get: {
+                tags: ["Lives - Présence"],
+                summary: "Consulter les confirmations de présence volontaire d'un live",
+                description: "TEACHER propriétaire, ADMIN (lecture seule) ou LEARNER autorisé (selon ENROLLED_ONLY, PUBLIC_DIRECT via x-live-public-token, ou PUBLIC_WAITING_ROOM approuvé). Reste consultable après la fin du live. N'expose jamais les emails.",
+                security: [{ bearerAuth: [] }],
+                parameters: [
+                    { name: "uuid", in: "path", required: true, schema: { type: "string", format: "uuid" } },
+                    { name: "x-live-public-token", in: "header", required: false, schema: { type: "string" } }
+                ],
+                responses: {
+                    "200": { description: "Liste des confirmations de présence (confirmedCount, attendees, myAttendance)" },
+                    "401": { description: "Non authentifié" },
+                    "403": { description: "Accès refusé" },
+                    "404": { description: "Session live introuvable" }
+                }
+            }
+        },
+
+        "/api/lives/{uuid}/attendance/confirm": {
+            post: {
+                tags: ["Lives - Présence"],
+                summary: "Confirmer volontairement sa présence (« Je suis là ») (LEARNER uniquement)",
+                description: "Enregistre une confirmation unique pour l'apprenant authentifié sur un live LIVE. L'identité provient exclusivement du JWT. En mode PUBLIC_DIRECT, le secret doit être fourni dans le header x-live-public-token.",
+                security: [{ bearerAuth: [] }],
+                parameters: [
+                    { name: "uuid", in: "path", required: true, schema: { type: "string", format: "uuid" } },
+                    { name: "x-live-public-token", in: "header", required: false, schema: { type: "string" } }
+                ],
+                responses: {
+                    "201": { description: "Présence confirmée" },
+                    "401": { description: "Non authentifié" },
+                    "403": { description: "Accès refusé (rôle non LEARNER, non inscrit, jeton invalide ou demande non approuvée)" },
+                    "404": { description: "Session live introuvable" },
+                    "409": { description: "Live terminé ou présence déjà confirmée" }
+                }
+            }
+        },
+
+        "/api/lives/{uuid}/guest-join": {
+            post: {
+                tags: ["Lives - Visiteurs anonymes"],
+                summary: "Demander à rejoindre un live en tant que visiteur anonyme (sans compte)",
+                description: "Endpoint public (sans JWT utilisateur) protégé par rate limit et par le header x-live-public-token. Uniquement disponible en mode PUBLIC_WAITING_ROOM sur un live LIVE. Attribue automatiquement Invité N et retourne le secret brut x-live-guest-token une seule fois (ou reconnexion si x-live-guest-token est fourni).",
+                parameters: [
+                    { name: "uuid", in: "path", required: true, schema: { type: "string", format: "uuid" } },
+                    { name: "x-live-public-token", in: "header", required: true, schema: { type: "string" } },
+                    { name: "x-live-guest-token", in: "header", required: false, schema: { type: "string" } }
+                ],
+                responses: {
+                    "201": { description: "Demande invitée créée (PENDING) avec guestToken brut" },
+                    "200": { description: "Reconnexion d'un invité existant" },
+                    "400": { description: "Paramètres invalides" },
+                    "403": { description: "Mode incompatible, lien désactivé ou secret invalide" },
+                    "404": { description: "Session live introuvable" },
+                    "409": { description: "Live terminé" },
+                    "429": { description: "Trop de requêtes" }
+                }
+            }
+        },
+
+        "/api/lives/{uuid}/guest-requests/{requestUuid}/status": {
+            get: {
+                tags: ["Lives - Visiteurs anonymes"],
+                summary: "Consulter l'état d'une demande invitée et récupérer le jeton LiveKit après approbation",
+                description: "Exige le secret invité dans le header x-live-guest-token. Délivre un jeton LiveKit (identity guest-<uuid>, rôle GUEST) uniquement lorsque le statut est APPROVED et non expiré.",
+                parameters: [
+                    { name: "uuid", in: "path", required: true, schema: { type: "string", format: "uuid" } },
+                    { name: "requestUuid", in: "path", required: true, schema: { type: "string", format: "uuid" } },
+                    { name: "x-live-guest-token", in: "header", required: true, schema: { type: "string" } }
+                ],
+                responses: {
+                    "200": { description: "Statut de la demande (PENDING, APPROVED avec jeton LiveKit, REJECTED, REVOKED, EXPIRED)" },
+                    "403": { description: "Jeton invité manquant ou invalide" },
+                    "404": { description: "Live ou demande introuvable" },
+                    "409": { description: "Live terminé" }
+                }
+            }
+        },
+
+        "/api/lives/{uuid}/guest-requests/{requestUuid}/revoke": {
+            post: {
+                tags: ["Lives - Visiteurs anonymes"],
+                summary: "Révoquer et expulser immédiatement un invité (TEACHER propriétaire)",
+                description: "Passe la demande invitée à REVOKED et appelle RoomServiceClient.removeParticipant.",
+                security: [{ bearerAuth: [] }],
+                parameters: [
+                    { name: "uuid", in: "path", required: true, schema: { type: "string", format: "uuid" } },
+                    { name: "requestUuid", in: "path", required: true, schema: { type: "string", format: "uuid" } }
+                ],
+                responses: {
+                    "200": { description: "Accès invité révoqué et participant expulsé" },
+                    "401": { description: "Non authentifié" },
+                    "403": { description: "Accès refusé" },
+                    "404": { description: "Live ou demande introuvable" },
+                    "409": { description: "Live terminé ou transition impossible" }
                 }
             }
         }

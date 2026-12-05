@@ -110,6 +110,16 @@ export class EnrollmentController {
 
         return sendSuccess(res, result, 200);
     });
+
+    getTopLearners = asyncHandler(async (req: Request, res: Response) => {
+        const validatedParams = req.validated?.params as Record<string, unknown> | undefined;
+        const rawRang = (validatedParams?.rang ?? req.params.rang) as string | number;
+        const rang = Number(rawRang);
+
+        const result = await this.enrollmentService.getTopLearners(rang);
+
+        return sendSuccess(res, result, 200);
+    });
 }
 
 export const enrollmentController = new EnrollmentController();
@@ -122,3 +132,4 @@ export const getMyEnrollments =
     enrollmentController.getMyEnrollments;
 export const bulkEnroll = enrollmentController.bulkEnroll;
 export const getTeacherStudents = enrollmentController.getTeacherStudents;
+export const getTopLearners = enrollmentController.getTopLearners;

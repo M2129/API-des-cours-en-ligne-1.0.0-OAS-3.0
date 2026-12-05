@@ -1,3 +1,4 @@
+import type { Transaction } from "sequelize";
 import {
     Course,
     Enrollment,
@@ -20,24 +21,31 @@ export class EnrollmentRepository {
 
     findByCourseAndLearner(
         courseId: number | string,
-        learnerId: number | string
+        learnerId: number | string,
+        options?: { transaction?: Transaction }
     ): ReturnType<typeof Enrollment.findOne> {
         return Enrollment.findOne({
             where: {
                 courseId,
                 learnerId
-            }
+            },
+            ...(options?.transaction ? { transaction: options.transaction } : {})
         });
     }
 
     create(
         courseId: number | string,
-        learnerId: number | string
+        learnerId: number | string,
+        options?: { transaction?: Transaction }
     ): ReturnType<typeof Enrollment.create> {
-        return Enrollment.create({
+        const payload = {
             courseId: Number(courseId),
             learnerId: Number(learnerId)
-        });
+        };
+        if (options?.transaction) {
+            return Enrollment.create(payload, { transaction: options.transaction });
+        }
+        return Enrollment.create(payload);
     }
 
     async findAllByCourse(
@@ -171,5 +179,43 @@ export class EnrollmentRepository {
         });
 
         return { rows, total };
+    }
+
+    async findTopLearners(limit: number): Promise<any[]> {
+        return Enrollment.findAll({
+            attributes: [
+                "learnerId",
+                [
+                    sequelize.fn(
+                        "COUNT",
+                        sequelize.fn("DISTINCT", sequelize.col("Enrollment.courseId"))
+                    ),
+                    "enrolledCount"
+                ]
+            ],
+            include: [
+                {
+                    model: User,
+                    as: "learner",
+                    attributes: ["id", "uuid", "firstName", "lastName"],
+                    where: { role: "LEARNER" },
+                    required: true
+                }
+            ],
+            group: [
+                "Enrollment.learnerId",
+                "learner.id",
+                "learner.uuid",
+                "learner.firstName",
+                "learner.lastName"
+            ],
+            order: [
+                [sequelize.col("enrolledCount"), "DESC"],
+                [{ model: User, as: "learner" }, "lastName", "ASC"],
+                [{ model: User, as: "learner" }, "firstName", "ASC"]
+            ],
+            limit,
+            subQuery: false
+        });
     }
 }

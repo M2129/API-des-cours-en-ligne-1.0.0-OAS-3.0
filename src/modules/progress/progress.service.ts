@@ -1,4 +1,5 @@
-import { UniqueConstraintError } from "sequelize";
+import { UniqueConstraintError, type Transaction } from "sequelize";
+import { sequelize } from "../../database/sequelize.js";
 import {
     BadRequestError,
     ForbiddenError,
@@ -13,20 +14,24 @@ export class ProgressService {
         private readonly progressRepository = new ProgressRepository()
     ) {}
 
-    async updateProgress(
+    private async getOwnedEnrollment(
         enrollmentIdOrUuid: number | string,
-        lessonIdOrUuid: number | string,
-        data: UpdateProgressInput,
-        learner: UserContext
+        learner: UserContext,
+        roleErrorMessage: string,
+        options?: { transaction?: Transaction }
     ) {
         if (learner.role !== "LEARNER") {
-            throw new ForbiddenError(
-                "Seuls les apprenants peuvent modifier leur progression"
-            );
+            throw new ForbiddenError(roleErrorMessage);
         }
 
-        const enrollment =
-            await this.progressRepository.findEnrollmentById(enrollmentIdOrUuid);
+        const enrollment = options
+            ? await this.progressRepository.findEnrollmentById(
+                enrollmentIdOrUuid,
+                options
+            )
+            : await this.progressRepository.findEnrollmentById(
+                enrollmentIdOrUuid
+            );
 
         if (!enrollment) {
             throw new NotFoundError("Inscription introuvable");
@@ -40,80 +45,155 @@ export class ProgressService {
             );
         }
 
-        const lesson =
-            await this.progressRepository.findLessonWithModule(lessonIdOrUuid);
+        return enrollment;
+    }
 
-        if (!lesson) {
-            throw new NotFoundError("Leçon introuvable");
-        }
-
-        const module = lesson.get("module") as {
-            get(key: string): unknown;
-        } | null;
-
-        if (!module) {
-            throw new NotFoundError("Module de la leçon introuvable");
-        }
-
-        const lessonCourseId = module.get("courseId") as number;
-        const enrollmentCourseId = enrollment.get("courseId") as number;
-
-        if (lessonCourseId !== enrollmentCourseId) {
-            throw new BadRequestError(
-                "Cette leçon ne fait pas partie du cours de cette inscription"
-            );
-        }
+    async getEnrollmentProgress(
+        enrollmentIdOrUuid: number | string,
+        learner: UserContext
+    ) {
+        const enrollment = await this.getOwnedEnrollment(
+            enrollmentIdOrUuid,
+            learner,
+            "Seuls les apprenants peuvent consulter leur progression"
+        );
 
         const internalEnrollmentId = enrollment.get("id") as number;
-        const internalLessonId = lesson.get("id") as number;
-
-        const existingProgress =
-            await this.progressRepository.findByEnrollmentAndLesson(
-                internalEnrollmentId,
-                internalLessonId
+        const records =
+            await this.progressRepository.findAllByEnrollment(
+                internalEnrollmentId
             );
 
-        const completedAt = !data.isCompleted
-            ? null
-            : existingProgress?.get("isCompleted") === true
-                ? (existingProgress.get("completedAt") as Date | null)
-                : new Date();
+        const progress = records.map((record) => {
+            const lesson = record.get("lesson") as {
+                get(key: string): unknown;
+            } | null;
 
-        const progressData = {
-            isCompleted: data.isCompleted,
-            completedAt
+            return {
+                lessonId: record.get("lessonId") as number,
+                lessonUuid:
+                    (lesson?.get("uuid") as string | undefined) ?? null,
+                isCompleted: Boolean(record.get("isCompleted")),
+                completedAt:
+                    (record.get("completedAt") as Date | null) ?? null
+            };
+        });
+
+        return {
+            enrollmentId: internalEnrollmentId,
+            enrollmentUuid: enrollment.get("uuid") as string,
+            courseId: enrollment.get("courseId") as number,
+            progress
         };
+    }
 
-        if (existingProgress) {
-            return this.progressRepository.update(
-                existingProgress,
-                progressData
+    async updateProgress(
+        enrollmentIdOrUuid: number | string,
+        lessonIdOrUuid: number | string,
+        data: UpdateProgressInput,
+        learner: UserContext
+    ) {
+        return sequelize.transaction(async (transaction) => {
+            const enrollment = await this.getOwnedEnrollment(
+                enrollmentIdOrUuid,
+                learner,
+                "Seuls les apprenants peuvent modifier leur progression",
+                { transaction }
             );
-        }
 
-        try {
-            return await this.progressRepository.create(
-                internalEnrollmentId,
-                internalLessonId,
-                progressData
-            );
-        } catch (error) {
-            if (error instanceof UniqueConstraintError) {
-                const progress =
-                    await this.progressRepository.findByEnrollmentAndLesson(
-                        internalEnrollmentId,
-                        internalLessonId
-                    );
+            const lessonLock =
+                await this.progressRepository.findLessonForLock(
+                    lessonIdOrUuid,
+                    { transaction }
+                );
 
-                if (progress) {
-                    return this.progressRepository.update(
-                        progress,
-                        progressData
-                    );
-                }
+            if (!lessonLock) {
+                throw new NotFoundError("Leçon introuvable");
             }
 
-            throw error;
-        }
+            const lesson =
+                await this.progressRepository.findLessonWithModule(
+                    lessonIdOrUuid,
+                    { transaction }
+                );
+
+            if (!lesson) {
+                throw new NotFoundError("Leçon introuvable");
+            }
+
+            const module = lesson.get("module") as {
+                get(key: string): unknown;
+            } | null;
+
+            if (!module) {
+                throw new NotFoundError("Module de la leçon introuvable");
+            }
+
+            const lessonCourseId = module.get("courseId") as number;
+            const enrollmentCourseId = enrollment.get("courseId") as number;
+
+            if (lessonCourseId !== enrollmentCourseId) {
+                throw new BadRequestError(
+                    "Cette leçon ne fait pas partie du cours de cette inscription"
+                );
+            }
+
+            const internalEnrollmentId = enrollment.get("id") as number;
+            const internalLessonId = lesson.get("id") as number;
+
+            const existingProgress =
+                await this.progressRepository.findByEnrollmentAndLesson(
+                    internalEnrollmentId,
+                    internalLessonId,
+                    { transaction, lock: transaction.LOCK.UPDATE }
+                );
+
+            const completedAt = !data.isCompleted
+                ? null
+                : existingProgress?.get("isCompleted") === true
+                    ? (existingProgress.get("completedAt") as Date | null)
+                    : new Date();
+
+            const progressData = {
+                isCompleted: data.isCompleted,
+                completedAt
+            };
+
+            if (existingProgress) {
+                return this.progressRepository.update(
+                    existingProgress,
+                    progressData,
+                    { transaction }
+                );
+            }
+
+            try {
+                return await this.progressRepository.create(
+                    internalEnrollmentId,
+                    internalLessonId,
+                    progressData,
+                    { transaction }
+                );
+            } catch (error) {
+                if (error instanceof UniqueConstraintError) {
+                    const progress =
+                        await this.progressRepository.findByEnrollmentAndLesson(
+                            internalEnrollmentId,
+                            internalLessonId,
+                            { transaction, lock: transaction.LOCK.UPDATE }
+                        );
+
+                    if (progress) {
+                        return this.progressRepository.update(
+                            progress,
+                            progressData,
+                            { transaction }
+                        );
+                    }
+                }
+
+                throw error;
+            }
+        });
     }
 }

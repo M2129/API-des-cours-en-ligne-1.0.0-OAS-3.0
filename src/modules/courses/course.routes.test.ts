@@ -14,6 +14,12 @@ const mocks = vi.hoisted(() => ({
     publishCourse: vi.fn(),
     addModule: vi.fn(),
     addLesson: vi.fn(),
+    updateModule: vi.fn(),
+    updateLesson: vi.fn(),
+    reorderModules: vi.fn(),
+    reorderLessons: vi.fn(),
+    deleteLesson: vi.fn(),
+    deleteModule: vi.fn(),
     updateTestCourse: vi.fn()
 }));
 
@@ -48,6 +54,12 @@ vi.mock("./course.service.js", () => ({
             publishCourse: mocks.publishCourse,
             addModule: mocks.addModule,
             addLesson: mocks.addLesson,
+            updateModule: mocks.updateModule,
+            updateLesson: mocks.updateLesson,
+            reorderModules: mocks.reorderModules,
+            reorderLessons: mocks.reorderLessons,
+            deleteLesson: mocks.deleteLesson,
+            deleteModule: mocks.deleteModule,
             updateTestCourse: mocks.updateTestCourse
         };
     })
@@ -114,6 +126,43 @@ describe("Course Routes", () => {
                 sessionId: "sess-teacher",
                 role: "TEACHER"
             });
+        });
+
+        it("transmet pagination, recherche, catégorie, niveau et tri à listCourses", async () => {
+            const paginated = {
+                data: [{ id: 1, title: "Node Starter" }],
+                pagination: { page: 2, limit: 5, total: 12, totalPages: 3 }
+            };
+            mocks.listCourses.mockResolvedValue(paginated);
+
+            const res = await fetch(
+                `${baseUrl}/api/courses?page=2&limit=5&search=node&category=Dev&level=starter&sort=title`
+            );
+            const body = await res.json();
+
+            expect(res.status).toBe(200);
+            expect(body).toEqual(paginated);
+            expect(mocks.listCourses).toHaveBeenCalledWith(
+                undefined,
+                { page: 2, limit: 5 },
+                { search: "node", category: "Dev", level: "starter", sort: "title" }
+            );
+        });
+
+        it("rejette 400 si limit > 100, page <= 0, level invalide ou sort invalide", async () => {
+            const invalidUrls = [
+                `${baseUrl}/api/courses?limit=101`,
+                `${baseUrl}/api/courses?page=0`,
+                `${baseUrl}/api/courses?level=expert`,
+                `${baseUrl}/api/courses?sort=createdAt`,
+                `${baseUrl}/api/courses?category=invalid`
+            ];
+
+            for (const url of invalidUrls) {
+                const res = await fetch(url);
+                expect(res.status).toBe(400);
+            }
+            expect(mocks.listCourses).not.toHaveBeenCalled();
         });
     });
 
@@ -186,6 +235,78 @@ describe("Course Routes", () => {
                 { title: "Nouveau cours", description: "Description" },
                 { userId: 10, sessionId: "sess-teacher", role: "TEACHER", emailVerified: true }
             );
+        });
+
+        it("transmet au service les données nettoyées et transformées par Zod (trim, catégorie, suppression des champs non autorisés)", async () => {
+            const created = {
+                id: 2,
+                teacherId: 10,
+                title: "Cours nettoyé",
+                description: "Description nettoyée",
+                category: "Dev",
+                status: "DRAFT"
+            };
+            mocks.createCourse.mockResolvedValue(created);
+
+            const res = await fetch(`${baseUrl}/api/courses`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: "Bearer teacher-token"
+                },
+                body: JSON.stringify({
+                    title: "  Cours nettoyé  ",
+                    description: "  Description nettoyée  ",
+                    category: "1",
+                    teacherId: 999,
+                    status: "PUBLISHED"
+                })
+            });
+
+            expect(res.status).toBe(201);
+            expect(mocks.createCourse).toHaveBeenCalledWith(
+                {
+                    title: "Cours nettoyé",
+                    description: "Description nettoyée",
+                    category: "Dev"
+                },
+                { userId: 10, sessionId: "sess-teacher", role: "TEACHER", emailVerified: true }
+            );
+        });
+
+        it("rejette 400 si le titre est vide après trim", async () => {
+            const res = await fetch(`${baseUrl}/api/courses`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: "Bearer teacher-token"
+                },
+                body: JSON.stringify({ title: "   " })
+            });
+
+            expect(res.status).toBe(400);
+            const body = await res.json();
+            expect(body.code).toBe("VALIDATION_ERROR");
+            expect(mocks.createCourse).not.toHaveBeenCalled();
+        });
+
+        it("rejette 400 si la catégorie est invalide", async () => {
+            const res = await fetch(`${baseUrl}/api/courses`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: "Bearer teacher-token"
+                },
+                body: JSON.stringify({
+                    title: "Cours valide",
+                    category: "CATEGORIE_INCONNUE"
+                })
+            });
+
+            expect(res.status).toBe(400);
+            const body = await res.json();
+            expect(body.code).toBe("VALIDATION_ERROR");
+            expect(mocks.createCourse).not.toHaveBeenCalled();
         });
     });
 
@@ -305,6 +426,99 @@ describe("Course Routes", () => {
                 { title: "Titre modifié" },
                 { userId: 10, sessionId: "sess-teacher", role: "TEACHER", emailVerified: true }
             );
+        });
+
+        it("met à jour uniquement la catégorie et retourne 200", async () => {
+            const updated = { id: 42, title: "Cours 42", category: "Data" };
+            mocks.updateCourse.mockResolvedValue(updated);
+
+            const res = await fetch(`${baseUrl}/api/courses/42`, {
+                method: "PATCH",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: "Bearer teacher-token"
+                },
+                body: JSON.stringify({ category: "Data" })
+            });
+
+            expect(res.status).toBe(200);
+            const body = await res.json();
+            expect(body).toEqual(updated);
+            expect(mocks.updateCourse).toHaveBeenCalledWith(
+                42,
+                { category: "Data" },
+                { userId: 10, sessionId: "sess-teacher", role: "TEACHER", emailVerified: true }
+            );
+        });
+
+        it("met à jour titre, description et catégorie simultanément et retourne 200", async () => {
+            const updated = {
+                id: 42,
+                title: "Titre complet",
+                description: "Nouvelle description",
+                category: "Dev"
+            };
+            mocks.updateCourse.mockResolvedValue(updated);
+
+            const res = await fetch(`${baseUrl}/api/courses/42`, {
+                method: "PATCH",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: "Bearer teacher-token"
+                },
+                body: JSON.stringify({
+                    title: "  Titre complet  ",
+                    description: "  Nouvelle description  ",
+                    category: "1"
+                })
+            });
+
+            expect(res.status).toBe(200);
+            const body = await res.json();
+            expect(body).toEqual(updated);
+            expect(mocks.updateCourse).toHaveBeenCalledWith(
+                42,
+                {
+                    title: "Titre complet",
+                    description: "Nouvelle description",
+                    category: "Dev"
+                },
+                { userId: 10, sessionId: "sess-teacher", role: "TEACHER", emailVerified: true }
+            );
+        });
+
+        it("rejette 400 si la catégorie envoyée est invalide", async () => {
+            const res = await fetch(`${baseUrl}/api/courses/42`, {
+                method: "PATCH",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: "Bearer teacher-token"
+                },
+                body: JSON.stringify({ category: "INVALIDE" })
+            });
+
+            expect(res.status).toBe(400);
+            const body = await res.json();
+            expect(body.code).toBe("VALIDATION_ERROR");
+            expect(mocks.updateCourse).not.toHaveBeenCalled();
+        });
+
+        it("rejette 403 si un LEARNER tente de modifier la catégorie", async () => {
+            mocks.findById.mockResolvedValue({
+                get: vi.fn().mockReturnValue("LEARNER")
+            });
+
+            const res = await fetch(`${baseUrl}/api/courses/42`, {
+                method: "PATCH",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: "Bearer learner-token"
+                },
+                body: JSON.stringify({ category: "Data" })
+            });
+
+            expect(res.status).toBe(403);
+            expect(mocks.updateCourse).not.toHaveBeenCalled();
         });
     });
 
@@ -554,6 +768,450 @@ describe("Course Routes", () => {
                 moduleUuid,
                 { title: "Leçon UUID", content: "Contenu UUID" },
                 { userId: 10, sessionId: "sess-teacher", role: "TEACHER", emailVerified: true }
+            );
+        });
+    });
+
+    describe("9. PATCH /api/courses/modules/:moduleId", () => {
+        it("rejette 401 sans token", async () => {
+            const res = await fetch(`${baseUrl}/api/courses/modules/10`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ title: "Nouveau titre" })
+            });
+            expect(res.status).toBe(401);
+        });
+
+        it("rejette 403 pour un LEARNER", async () => {
+            mocks.findById.mockResolvedValue({
+                get: vi.fn().mockReturnValue("LEARNER")
+            });
+
+            const res = await fetch(`${baseUrl}/api/courses/modules/10`, {
+                method: "PATCH",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: "Bearer learner-token"
+                },
+                body: JSON.stringify({ title: "Nouveau titre" })
+            });
+            expect(res.status).toBe(403);
+            expect(mocks.updateModule).not.toHaveBeenCalled();
+        });
+
+        it("rejette 400 si le body est vide ou invalide", async () => {
+            const res = await fetch(`${baseUrl}/api/courses/modules/10`, {
+                method: "PATCH",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: "Bearer teacher-token"
+                },
+                body: JSON.stringify({})
+            });
+            expect(res.status).toBe(400);
+            const body = await res.json();
+            expect(body.code).toBe("VALIDATION_ERROR");
+            expect(mocks.updateModule).not.toHaveBeenCalled();
+        });
+
+        it("met à jour le module (200) et ignore les champs protégés (courseId, position, status)", async () => {
+            const updated = { id: 10, title: "Module nettoyé", description: "Desc nettoyée" };
+            mocks.updateModule.mockResolvedValue(updated);
+
+            const res = await fetch(`${baseUrl}/api/courses/modules/10`, {
+                method: "PATCH",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: "Bearer teacher-token"
+                },
+                body: JSON.stringify({
+                    title: "  Module nettoyé  ",
+                    description: "  Desc nettoyée  ",
+                    courseId: 999,
+                    position: 42,
+                    status: "DRAFT"
+                })
+            });
+
+            expect(res.status).toBe(200);
+            const body = await res.json();
+            expect(body).toEqual(updated);
+            expect(mocks.updateModule).toHaveBeenCalledWith(
+                10,
+                { title: "Module nettoyé", description: "Desc nettoyée" },
+                { userId: 10, sessionId: "sess-teacher", role: "TEACHER", emailVerified: true }
+            );
+        });
+    });
+
+    describe("10. PATCH /api/courses/lessons/:lessonId", () => {
+        it("rejette 401 sans token", async () => {
+            const res = await fetch(`${baseUrl}/api/courses/lessons/20`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ title: "Nouveau titre" })
+            });
+            expect(res.status).toBe(401);
+        });
+
+        it("rejette 403 pour un LEARNER", async () => {
+            mocks.findById.mockResolvedValue({
+                get: vi.fn().mockReturnValue("LEARNER")
+            });
+
+            const res = await fetch(`${baseUrl}/api/courses/lessons/20`, {
+                method: "PATCH",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: "Bearer learner-token"
+                },
+                body: JSON.stringify({ title: "Nouveau titre" })
+            });
+            expect(res.status).toBe(403);
+            expect(mocks.updateLesson).not.toHaveBeenCalled();
+        });
+
+        it("rejette 400 si le body est vide ou si content est vide après trim", async () => {
+            const res = await fetch(`${baseUrl}/api/courses/lessons/20`, {
+                method: "PATCH",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: "Bearer teacher-token"
+                },
+                body: JSON.stringify({ content: "   " })
+            });
+            expect(res.status).toBe(400);
+            const body = await res.json();
+            expect(body.code).toBe("VALIDATION_ERROR");
+            expect(mocks.updateLesson).not.toHaveBeenCalled();
+        });
+
+        it("met à jour la leçon (200) et ignore les champs protégés (moduleId, position, enrollmentId, isCompleted)", async () => {
+            const updated = { id: 20, title: "Leçon nettoyée", content: "Contenu nettoyé" };
+            mocks.updateLesson.mockResolvedValue(updated);
+
+            const res = await fetch(`${baseUrl}/api/courses/lessons/20`, {
+                method: "PATCH",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: "Bearer teacher-token"
+                },
+                body: JSON.stringify({
+                    title: "  Leçon nettoyée  ",
+                    content: "  Contenu nettoyé  ",
+                    moduleId: 999,
+                    position: 99,
+                    enrollmentId: 5,
+                    isCompleted: false
+                })
+            });
+
+            expect(res.status).toBe(200);
+            const body = await res.json();
+            expect(body).toEqual(updated);
+            expect(mocks.updateLesson).toHaveBeenCalledWith(
+                20,
+                { title: "Leçon nettoyée", content: "Contenu nettoyé" },
+                { userId: 10, sessionId: "sess-teacher", role: "TEACHER", emailVerified: true }
+            );
+        });
+    });
+
+    describe("11. PATCH /api/courses/:id/modules/reorder", () => {
+        it("rejette 401 sans token", async () => {
+            const res = await fetch(`${baseUrl}/api/courses/42/modules/reorder`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ moduleIds: [1, 2] })
+            });
+            expect(res.status).toBe(401);
+        });
+
+        it("rejette 403 pour un LEARNER", async () => {
+            mocks.findById.mockResolvedValue({
+                get: vi.fn().mockReturnValue("LEARNER")
+            });
+
+            const res = await fetch(`${baseUrl}/api/courses/42/modules/reorder`, {
+                method: "PATCH",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: "Bearer learner-token"
+                },
+                body: JSON.stringify({ moduleIds: [1, 2] })
+            });
+            expect(res.status).toBe(403);
+            expect(mocks.reorderModules).not.toHaveBeenCalled();
+        });
+
+        it("rejette 400 si moduleIds est vide ou mal formé", async () => {
+            const resEmpty = await fetch(`${baseUrl}/api/courses/42/modules/reorder`, {
+                method: "PATCH",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: "Bearer teacher-token"
+                },
+                body: JSON.stringify({ moduleIds: [] })
+            });
+            expect(resEmpty.status).toBe(400);
+
+            const resBad = await fetch(`${baseUrl}/api/courses/42/modules/reorder`, {
+                method: "PATCH",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: "Bearer teacher-token"
+                },
+                body: JSON.stringify({ moduleIds: ["not-an-id"] })
+            });
+            expect(resBad.status).toBe(400);
+            expect(mocks.reorderModules).not.toHaveBeenCalled();
+        });
+
+        it("réordonne les modules et retourne 200 avec IDs mixtes", async () => {
+            const modUuid = "550e8400-e29b-41d4-a716-446655440000";
+            const reordered = [{ id: 2, position: 1 }, { id: 1, position: 2 }];
+            mocks.reorderModules.mockResolvedValue(reordered);
+
+            const res = await fetch(`${baseUrl}/api/courses/42/modules/reorder`, {
+                method: "PATCH",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: "Bearer teacher-token"
+                },
+                body: JSON.stringify({ moduleIds: [modUuid, "1"] })
+            });
+
+            expect(res.status).toBe(200);
+            const body = await res.json();
+            expect(body).toEqual(reordered);
+            expect(mocks.reorderModules).toHaveBeenCalledWith(
+                42,
+                { moduleIds: [modUuid, 1] },
+                { userId: 10, sessionId: "sess-teacher", role: "TEACHER", emailVerified: true }
+            );
+        });
+    });
+
+    describe("12. PATCH /api/courses/modules/:moduleId/lessons/reorder", () => {
+        it("rejette 401 sans token", async () => {
+            const res = await fetch(`${baseUrl}/api/courses/modules/10/lessons/reorder`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ lessonIds: [1, 2] })
+            });
+            expect(res.status).toBe(401);
+        });
+
+        it("rejette 403 pour un LEARNER", async () => {
+            mocks.findById.mockResolvedValue({
+                get: vi.fn().mockReturnValue("LEARNER")
+            });
+
+            const res = await fetch(`${baseUrl}/api/courses/modules/10/lessons/reorder`, {
+                method: "PATCH",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: "Bearer learner-token"
+                },
+                body: JSON.stringify({ lessonIds: [1, 2] })
+            });
+            expect(res.status).toBe(403);
+            expect(mocks.reorderLessons).not.toHaveBeenCalled();
+        });
+
+        it("rejette 400 si lessonIds est vide ou mal formé", async () => {
+            const resEmpty = await fetch(`${baseUrl}/api/courses/modules/10/lessons/reorder`, {
+                method: "PATCH",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: "Bearer teacher-token"
+                },
+                body: JSON.stringify({ lessonIds: [] })
+            });
+            expect(resEmpty.status).toBe(400);
+
+            const resBad = await fetch(`${baseUrl}/api/courses/modules/10/lessons/reorder`, {
+                method: "PATCH",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: "Bearer teacher-token"
+                },
+                body: JSON.stringify({ lessonIds: [0] })
+            });
+            expect(resBad.status).toBe(400);
+            expect(mocks.reorderLessons).not.toHaveBeenCalled();
+        });
+
+        it("réordonne les leçons et retourne 200 avec IDs mixtes", async () => {
+            const lesUuid = "660e8400-e29b-41d4-a716-446655440000";
+            const reordered = [{ id: 20, position: 1 }, { id: 10, position: 2 }];
+            mocks.reorderLessons.mockResolvedValue(reordered);
+
+            const res = await fetch(`${baseUrl}/api/courses/modules/10/lessons/reorder`, {
+                method: "PATCH",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: "Bearer teacher-token"
+                },
+                body: JSON.stringify({ lessonIds: [lesUuid, "10"] })
+            });
+
+            expect(res.status).toBe(200);
+            const body = await res.json();
+            expect(body).toEqual(reordered);
+            expect(mocks.reorderLessons).toHaveBeenCalledWith(
+                10,
+                { lessonIds: [lesUuid, 10] },
+                { userId: 10, sessionId: "sess-teacher", role: "TEACHER", emailVerified: true }
+            );
+        });
+    });
+
+    describe("13. DELETE /api/courses/lessons/:lessonId", () => {
+        it("rejette 401 sans token", async () => {
+            const res = await fetch(`${baseUrl}/api/courses/lessons/20`, {
+                method: "DELETE"
+            });
+            expect(res.status).toBe(401);
+            expect(mocks.deleteLesson).not.toHaveBeenCalled();
+        });
+
+        it("rejette 403 pour un LEARNER", async () => {
+            mocks.findById.mockResolvedValue({
+                get: vi.fn().mockReturnValue("LEARNER")
+            });
+
+            const res = await fetch(`${baseUrl}/api/courses/lessons/20`, {
+                method: "DELETE",
+                headers: {
+                    Authorization: "Bearer learner-token"
+                }
+            });
+            expect(res.status).toBe(403);
+            expect(mocks.deleteLesson).not.toHaveBeenCalled();
+        });
+
+        it("rejette 400 si lessonId est invalide", async () => {
+            const res = await fetch(`${baseUrl}/api/courses/lessons/invalid-id`, {
+                method: "DELETE",
+                headers: {
+                    Authorization: "Bearer teacher-token"
+                }
+            });
+            expect(res.status).toBe(400);
+            expect(mocks.deleteLesson).not.toHaveBeenCalled();
+        });
+
+        it("supprime la leçon avec ID numérique et retourne 204", async () => {
+            mocks.deleteLesson.mockResolvedValue(undefined);
+
+            const res = await fetch(`${baseUrl}/api/courses/lessons/20`, {
+                method: "DELETE",
+                headers: {
+                    Authorization: "Bearer teacher-token"
+                }
+            });
+
+            expect(res.status).toBe(204);
+            expect(mocks.deleteLesson).toHaveBeenCalledWith(
+                20,
+                { userId: 10, sessionId: "sess-teacher", role: "TEACHER", emailVerified: true }
+            );
+        });
+
+        it("supprime la leçon avec UUID et retourne 204", async () => {
+            const lesUuid = "660e8400-e29b-41d4-a716-446655440000";
+            mocks.deleteLesson.mockResolvedValue(undefined);
+
+            const res = await fetch(`${baseUrl}/api/courses/lessons/${lesUuid}`, {
+                method: "DELETE",
+                headers: {
+                    Authorization: "Bearer teacher-token"
+                }
+            });
+
+            expect(res.status).toBe(204);
+            expect(mocks.deleteLesson).toHaveBeenCalledWith(
+                lesUuid,
+                { userId: 10, sessionId: "sess-teacher", role: "TEACHER", emailVerified: true }
+            );
+        });
+    });
+
+    describe("DELETE /api/courses/modules/:moduleId", () => {
+        it("rejette 401 si non authentifié", async () => {
+            const res = await fetch(`${baseUrl}/api/courses/modules/101`, {
+                method: "DELETE"
+            });
+            expect(res.status).toBe(401);
+            expect(mocks.deleteModule).not.toHaveBeenCalled();
+        });
+
+        it("rejette 403 si LEARNER", async () => {
+            mocks.findById.mockResolvedValue({
+                get: vi.fn().mockReturnValue("LEARNER")
+            });
+
+            const res = await fetch(`${baseUrl}/api/courses/modules/101`, {
+                method: "DELETE",
+                headers: {
+                    Authorization: "Bearer learner-token"
+                }
+            });
+            expect(res.status).toBe(403);
+            expect(mocks.deleteModule).not.toHaveBeenCalled();
+        });
+
+        it("rejette 400 si moduleId est invalide", async () => {
+            const res = await fetch(`${baseUrl}/api/courses/modules/invalid-id`, {
+                method: "DELETE",
+                headers: {
+                    Authorization: "Bearer teacher-token"
+                }
+            });
+            expect(res.status).toBe(400);
+            expect(mocks.deleteModule).not.toHaveBeenCalled();
+        });
+
+        it("supprime le module avec ID numérique et retourne 204", async () => {
+            mocks.deleteModule.mockResolvedValue(undefined);
+
+            const res = await fetch(`${baseUrl}/api/courses/modules/101`, {
+                method: "DELETE",
+                headers: {
+                    Authorization: "Bearer teacher-token"
+                }
+            });
+
+            expect(res.status).toBe(204);
+            expect(mocks.deleteModule).toHaveBeenCalledWith(
+                101,
+                { userId: 10, sessionId: "sess-teacher", role: "TEACHER", emailVerified: true }
+            );
+        });
+
+        it("supprime le module avec UUID et retourne 204", async () => {
+            const modUuid = "770e8400-e29b-41d4-a716-446655440000";
+            mocks.verifyToken.mockReturnValue({
+                userId: 1,
+                sessionId: "sess-admin"
+            });
+            mocks.findById.mockResolvedValue({
+                get: vi.fn().mockReturnValue("ADMIN")
+            });
+            mocks.deleteModule.mockResolvedValue(undefined);
+
+            const res = await fetch(`${baseUrl}/api/courses/modules/${modUuid}`, {
+                method: "DELETE",
+                headers: {
+                    Authorization: "Bearer admin-token"
+                }
+            });
+
+            expect(res.status).toBe(204);
+            expect(mocks.deleteModule).toHaveBeenCalledWith(
+                modUuid,
+                { userId: 1, sessionId: "sess-admin", role: "ADMIN", emailVerified: true }
             );
         });
     });

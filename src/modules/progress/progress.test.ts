@@ -7,11 +7,27 @@ const mocks = vi.hoisted(() => ({
     findActiveSession: vi.fn(),
     findByIdUser: vi.fn(),
     findEnrollmentById: vi.fn(),
+    findLessonForLock: vi.fn(),
     findLessonWithModule: vi.fn(),
     findByEnrollmentAndLesson: vi.fn(),
+    findAllByEnrollment: vi.fn(),
     createProgress: vi.fn(),
-    updateProgress: vi.fn()
+    updateProgress: vi.fn(),
+    mockTransaction: { LOCK: { UPDATE: "UPDATE" } },
+    sequelizeTransaction: vi.fn(async (cb: (t: { LOCK: { UPDATE: string } }) => unknown) =>
+        cb({ LOCK: { UPDATE: "UPDATE" } })
+    )
 }));
+
+vi.mock("../../database/sequelize.js", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("../../database/sequelize.js")>();
+    return {
+        ...actual,
+        sequelize: Object.assign(actual.sequelize, {
+            transaction: mocks.sequelizeTransaction
+        })
+    };
+});
 
 vi.mock("../../shared/token.js", () => ({
     verifyToken: mocks.verifyToken
@@ -37,8 +53,10 @@ vi.mock("./progress.repository.js", () => ({
     ProgressRepository: vi.fn(function ProgressRepository() {
         return {
             findEnrollmentById: mocks.findEnrollmentById,
+            findLessonForLock: mocks.findLessonForLock,
             findLessonWithModule: mocks.findLessonWithModule,
             findByEnrollmentAndLesson: mocks.findByEnrollmentAndLesson,
+            findAllByEnrollment: mocks.findAllByEnrollment,
             create: mocks.createProgress,
             update: mocks.updateProgress
         };
@@ -97,6 +115,14 @@ describe("Route PUT /api/enrollments/:enrollmentId/lessons/:lessonId/progress", 
         });
 
         // Leçon par défaut : id 2, courseId 42
+        mocks.findLessonForLock.mockResolvedValue({
+            get: vi.fn((key: string) => {
+                if (key === "id") return 2;
+                if (key === "moduleId") return 5;
+                return validLessonUuid;
+            })
+        });
+
         mocks.findLessonWithModule.mockResolvedValue({
             get: vi.fn((key: string) => {
                 if (key === "id") return 2;
@@ -167,7 +193,9 @@ describe("Route PUT /api/enrollments/:enrollmentId/lessons/:lessonId/progress", 
         );
 
         expect(res.status).toBe(200);
-        expect(mocks.findEnrollmentById).toHaveBeenCalledWith(123);
+        expect(mocks.findEnrollmentById).toHaveBeenCalledWith(123, {
+            transaction: mocks.mockTransaction
+        });
     });
 
     it("accepte un lessonId numérique valide (entier)", async () => {
@@ -184,7 +212,9 @@ describe("Route PUT /api/enrollments/:enrollmentId/lessons/:lessonId/progress", 
         );
 
         expect(res.status).toBe(200);
-        expect(mocks.findLessonWithModule).toHaveBeenCalledWith(456);
+        expect(mocks.findLessonWithModule).toHaveBeenCalledWith(456, {
+            transaction: mocks.mockTransaction
+        });
     });
 
     it("rejette 400 si enrollmentId est mal formé (ex: non-numérique invalide)", async () => {
@@ -332,7 +362,8 @@ describe("Route PUT /api/enrollments/:enrollmentId/lessons/:lessonId/progress", 
             expect.objectContaining({
                 isCompleted: true,
                 completedAt: expect.any(Date)
-            })
+            }),
+            { transaction: mocks.mockTransaction }
         );
     });
 
@@ -371,7 +402,8 @@ describe("Route PUT /api/enrollments/:enrollmentId/lessons/:lessonId/progress", 
             {
                 isCompleted: true,
                 completedAt: initialDate
-            }
+            },
+            { transaction: mocks.mockTransaction }
         );
     });
 
@@ -409,7 +441,248 @@ describe("Route PUT /api/enrollments/:enrollmentId/lessons/:lessonId/progress", 
             {
                 isCompleted: false,
                 completedAt: null
+            },
+            { transaction: mocks.mockTransaction }
+        );
+    });
+
+    it("verrouille la leçon dans la transaction et retourne 404 si elle a été supprimée concurremment", async () => {
+        mocks.findLessonForLock.mockResolvedValue(null);
+
+        const res = await fetch(
+            `${baseUrl}/api/enrollments/${validEnrollmentUuid}/lessons/${validLessonUuid}/progress`,
+            {
+                method: "PUT",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: "Bearer token"
+                },
+                body: JSON.stringify({ isCompleted: true })
             }
         );
+
+        expect(res.status).toBe(404);
+        expect(mocks.findLessonForLock).toHaveBeenCalledWith(validLessonUuid, {
+            transaction: mocks.mockTransaction
+        });
+        expect(mocks.createProgress).not.toHaveBeenCalled();
+    });
+});
+
+describe("Route GET /api/enrollments/:enrollmentId/progress", () => {
+    let server: http.Server;
+    let baseUrl: string;
+
+    const validEnrollmentUuid = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+    const validLessonUuid = "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d";
+    const completedDate = new Date("2026-11-30T09:00:00.000Z");
+
+    beforeAll(async () => {
+        server = http.createServer(app);
+        await new Promise<void>((resolve) => {
+            server.listen(0, "127.0.0.1", () => resolve());
+        });
+        const address = server.address() as AddressInfo;
+        baseUrl = `http://127.0.0.1:${address.port}`;
+    });
+
+    afterAll(async () => {
+        await new Promise<void>((resolve, reject) => {
+            server.close((err) => (err ? reject(err) : resolve()));
+        });
+    });
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+
+        mocks.verifyToken.mockReturnValue({
+            userId: 10,
+            sessionId: "session-learner-10"
+        });
+        mocks.findActiveSession.mockResolvedValue({});
+        mocks.findByIdUser.mockImplementation(async (id: number | string) => ({
+            get: vi.fn((key: string) => {
+                if (key === "role") return "LEARNER";
+                if (key === "id") return 10;
+                return id;
+            })
+        }));
+
+        mocks.findEnrollmentById.mockResolvedValue({
+            get: vi.fn((key: string) => {
+                if (key === "id") return 12;
+                if (key === "uuid") return validEnrollmentUuid;
+                if (key === "courseId") return 15;
+                if (key === "learnerId") return 10;
+                return undefined;
+            })
+        });
+
+        mocks.findAllByEnrollment.mockResolvedValue([
+            {
+                get: vi.fn((key: string) => {
+                    if (key === "lessonId") return 3;
+                    if (key === "isCompleted") return true;
+                    if (key === "completedAt") return completedDate;
+                    if (key === "lesson") {
+                        return {
+                            get: vi.fn((lKey: string) =>
+                                lKey === "uuid" ? validLessonUuid : 3
+                            )
+                        };
+                    }
+                    return undefined;
+                })
+            }
+        ]);
+    });
+
+    it("rejette 401 si l'utilisateur n'est pas authentifié", async () => {
+        const res = await fetch(
+            `${baseUrl}/api/enrollments/${validEnrollmentUuid}/progress`
+        );
+
+        expect(res.status).toBe(401);
+        expect(mocks.findEnrollmentById).not.toHaveBeenCalled();
+    });
+
+    it("rejette 403 si l'utilisateur a un mauvais rôle (ex: TEACHER)", async () => {
+        mocks.findByIdUser.mockImplementation(async () => ({
+            get: vi.fn().mockReturnValue("TEACHER")
+        }));
+
+        const res = await fetch(
+            `${baseUrl}/api/enrollments/${validEnrollmentUuid}/progress`,
+            {
+                headers: {
+                    Authorization: "Bearer teacher-token"
+                }
+            }
+        );
+
+        expect(res.status).toBe(403);
+        expect(mocks.findEnrollmentById).not.toHaveBeenCalled();
+    });
+
+    it("rejette 403 si l'apprenant tente de consulter l'inscription d'un autre apprenant", async () => {
+        mocks.findEnrollmentById.mockResolvedValue({
+            get: vi.fn((key: string) => {
+                if (key === "id") return 12;
+                if (key === "uuid") return validEnrollmentUuid;
+                if (key === "courseId") return 15;
+                if (key === "learnerId") return 999;
+                return undefined;
+            })
+        });
+
+        const res = await fetch(
+            `${baseUrl}/api/enrollments/${validEnrollmentUuid}/progress`,
+            {
+                headers: {
+                    Authorization: "Bearer learner-token"
+                }
+            }
+        );
+
+        expect(res.status).toBe(403);
+        expect(mocks.findAllByEnrollment).not.toHaveBeenCalled();
+    });
+
+    it("retourne 404 si l'inscription est inexistante", async () => {
+        mocks.findEnrollmentById.mockResolvedValue(null);
+
+        const res = await fetch(
+            `${baseUrl}/api/enrollments/${validEnrollmentUuid}/progress`,
+            {
+                headers: {
+                    Authorization: "Bearer learner-token"
+                }
+            }
+        );
+
+        expect(res.status).toBe(404);
+        expect(mocks.findAllByEnrollment).not.toHaveBeenCalled();
+    });
+
+    it("retourne 200 avec les progressions en utilisant un ID numérique", async () => {
+        const res = await fetch(
+            `${baseUrl}/api/enrollments/12/progress`,
+            {
+                headers: {
+                    Authorization: "Bearer learner-token"
+                }
+            }
+        );
+
+        expect(res.status).toBe(200);
+        expect(mocks.findEnrollmentById).toHaveBeenCalledWith(12);
+        expect(mocks.findAllByEnrollment).toHaveBeenCalledWith(12);
+
+        const body = await res.json();
+        expect(body).toEqual({
+            enrollmentId: 12,
+            enrollmentUuid: validEnrollmentUuid,
+            courseId: 15,
+            progress: [
+                {
+                    lessonId: 3,
+                    lessonUuid: validLessonUuid,
+                    isCompleted: true,
+                    completedAt: completedDate.toISOString()
+                }
+            ]
+        });
+    });
+
+    it("retourne 200 avec les progressions en utilisant un UUID", async () => {
+        const res = await fetch(
+            `${baseUrl}/api/enrollments/${validEnrollmentUuid}/progress`,
+            {
+                headers: {
+                    Authorization: "Bearer learner-token"
+                }
+            }
+        );
+
+        expect(res.status).toBe(200);
+        expect(mocks.findEnrollmentById).toHaveBeenCalledWith(validEnrollmentUuid);
+        expect(mocks.findAllByEnrollment).toHaveBeenCalledWith(12);
+
+        const body = await res.json();
+        expect(body).toEqual({
+            enrollmentId: 12,
+            enrollmentUuid: validEnrollmentUuid,
+            courseId: 15,
+            progress: [
+                {
+                    lessonId: 3,
+                    lessonUuid: validLessonUuid,
+                    isCompleted: true,
+                    completedAt: completedDate.toISOString()
+                }
+            ]
+        });
+    });
+
+    it("retourne 200 avec une liste vide si l'inscription n'a aucune progression", async () => {
+        mocks.findAllByEnrollment.mockResolvedValue([]);
+
+        const res = await fetch(
+            `${baseUrl}/api/enrollments/${validEnrollmentUuid}/progress`,
+            {
+                headers: {
+                    Authorization: "Bearer learner-token"
+                }
+            }
+        );
+
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body).toEqual({
+            enrollmentId: 12,
+            enrollmentUuid: validEnrollmentUuid,
+            courseId: 15,
+            progress: []
+        });
     });
 });

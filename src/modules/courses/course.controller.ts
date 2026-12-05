@@ -4,10 +4,17 @@ import { sendSuccess } from "../../shared/api-response.js";
 import { isUuid } from "../../shared/uuid.js";
 import { CourseService } from "./course.service.js";
 import {
+    courseLevelSchema,
+    courseSortSchema,
+    createCourseSchema,
+    reorderLessonsSchema,
+    reorderModulesSchema,
     resolveCategory,
-    type CreateCourseInput,
+    updateLessonSchema,
+    updateModuleSchema,
     type CreateLessonInput,
     type CreateModuleInput,
+    type ListCoursesQueryInput,
     type UpdateCourseInput,
     type UpdateTestCourseInput
 } from "./course.schema.js";
@@ -27,13 +34,49 @@ export class CourseController {
     ) {}
 
     listCourses = asyncHandler(async (req: Request, res: Response) => {
-        const page = req.query?.page ? Number(req.query.page) : undefined;
-        const limit = req.query?.limit ? Number(req.query.limit) : undefined;
+        const validatedQuery = req.validated?.query as
+            | Partial<ListCoursesQueryInput>
+            | undefined;
 
-        const rawSearch = req.query?.search ?? req.query?.q;
-        const search = typeof rawSearch === "string" ? rawSearch : undefined;
-        const category = resolveCategory(req.query?.category);
-        const filters = search || category ? { search, category } : undefined;
+        const hasPage = req.query?.page !== undefined;
+        const hasLimit = req.query?.limit !== undefined;
+        const page = hasPage
+            ? (validatedQuery?.page ?? Number(req.query.page))
+            : undefined;
+        const limit = hasLimit
+            ? (validatedQuery?.limit ?? Number(req.query.limit))
+            : undefined;
+
+        const rawSearch =
+            validatedQuery?.search ??
+            validatedQuery?.q ??
+            req.query?.search ??
+            req.query?.q;
+        const search =
+            typeof rawSearch === "string" && rawSearch.trim() !== ""
+                ? rawSearch
+                : undefined;
+        const category =
+            validatedQuery?.category ?? resolveCategory(req.query?.category);
+        const level =
+            validatedQuery?.level ??
+            courseLevelSchema.optional().parse(req.query?.level);
+        const sort =
+            validatedQuery?.sort ??
+            courseSortSchema.optional().parse(req.query?.sort);
+
+        const filters =
+            search !== undefined ||
+            category !== undefined ||
+            level !== undefined ||
+            sort !== undefined
+                ? {
+                      ...(search !== undefined ? { search } : {}),
+                      ...(category !== undefined ? { category } : {}),
+                      ...(level !== undefined ? { level } : {}),
+                      ...(sort !== undefined ? { sort } : {})
+                  }
+                : undefined;
 
         const pagination =
             page !== undefined || limit !== undefined
@@ -50,7 +93,7 @@ export class CourseController {
     });
 
     createCourse = asyncHandler(async (req: Request, res: Response) => {
-        const data = req.body as CreateCourseInput;
+        const data = createCourseSchema.parse(req.validated?.body);
         const course = await this.courseService.createCourse(data, req.auth!);
         return sendSuccess(res, course, 201);
     });
@@ -94,6 +137,46 @@ export class CourseController {
         return sendSuccess(res, lesson, 201);
     });
 
+    updateModule = asyncHandler(async (req: Request, res: Response) => {
+        const moduleId = extractId(req, "moduleId");
+        const data = updateModuleSchema.parse(req.validated?.body);
+        const moduleItem = await this.courseService.updateModule(moduleId, data, req.auth!);
+        return sendSuccess(res, moduleItem, 200);
+    });
+
+    updateLesson = asyncHandler(async (req: Request, res: Response) => {
+        const lessonId = extractId(req, "lessonId");
+        const data = updateLessonSchema.parse(req.validated?.body);
+        const lesson = await this.courseService.updateLesson(lessonId, data, req.auth!);
+        return sendSuccess(res, lesson, 200);
+    });
+
+    reorderModules = asyncHandler(async (req: Request, res: Response) => {
+        const courseId = extractId(req, "id");
+        const data = reorderModulesSchema.parse(req.validated?.body);
+        const modules = await this.courseService.reorderModules(courseId, data, req.auth!);
+        return sendSuccess(res, modules, 200);
+    });
+
+    reorderLessons = asyncHandler(async (req: Request, res: Response) => {
+        const moduleId = extractId(req, "moduleId");
+        const data = reorderLessonsSchema.parse(req.validated?.body);
+        const lessons = await this.courseService.reorderLessons(moduleId, data, req.auth!);
+        return sendSuccess(res, lessons, 200);
+    });
+
+    deleteLesson = asyncHandler(async (req: Request, res: Response) => {
+        const lessonId = extractId(req, "lessonId");
+        await this.courseService.deleteLesson(lessonId, req.auth!);
+        return res.status(204).send();
+    });
+
+    deleteModule = asyncHandler(async (req: Request, res: Response) => {
+        const moduleId = extractId(req, "moduleId");
+        await this.courseService.deleteModule(moduleId, req.auth!);
+        return res.status(204).send();
+    });
+
     updateTestCourse = asyncHandler(async (req: Request, res: Response) => {
         const validatedParams = req.validated?.params as Record<string, unknown> | undefined;
         const courseUuid = (validatedParams?.idCours ?? validatedParams?.id ?? req.params.idCours ?? req.params.id) as string;
@@ -113,4 +196,10 @@ export const deleteCourse = courseController.deleteCourse;
 export const publishCourse = courseController.publishCourse;
 export const addModule = courseController.addModule;
 export const addLesson = courseController.addLesson;
+export const updateModule = courseController.updateModule;
+export const updateLesson = courseController.updateLesson;
+export const reorderModules = courseController.reorderModules;
+export const reorderLessons = courseController.reorderLessons;
+export const deleteLesson = courseController.deleteLesson;
+export const deleteModule = courseController.deleteModule;
 export const updateTestCourse = courseController.updateTestCourse;

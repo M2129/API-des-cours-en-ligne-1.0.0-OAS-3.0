@@ -1,4 +1,5 @@
 import { UniqueConstraintError } from "sequelize";
+import { sequelize } from "../../database/sequelize.js";
 import {
     ConflictError,
     ForbiddenError,
@@ -23,117 +24,131 @@ export class EnrollmentService {
         learnerId: number | string,
         teacher: UserContext
     ) {
-        const course = await this.courseRepository.findById(courseId);
-
-        if (!course) {
-            throw new NotFoundError("Cours introuvable");
-        }
-
-        const teacherId = course.get("teacherId") as number;
-
-        if (teacher.role !== "ADMIN" && teacherId !== teacher.userId) {
-            throw new ForbiddenError(
-                "Vous ne disposez pas de cette autorisation"
-            );
-        }
-
-        const status = course.get("status") as string;
-
-        if (status !== "PUBLISHED") {
-            throw new BadRequestError(
-                "Les inscriptions sont réservées aux cours publiés"
-            );
-        }
-
-        const learner = await this.userRepository.findById(learnerId);
-
-        if (!learner || learner.get("role") !== "LEARNER") {
-            throw new NotFoundError("Apprenant introuvable");
-        }
-
-        const internalCourseId = course.get("id") as number;
-        const internalLearnerId = learner.get("id") as number;
-
-        const existingEnrollment =
-            await this.enrollmentRepository.findByCourseAndLearner(
-                internalCourseId,
-                internalLearnerId
+        return sequelize.transaction(async (transaction) => {
+            const course = await this.courseRepository.findCourseForLock(
+                courseId,
+                { transaction }
             );
 
-        if (existingEnrollment) {
-            throw new ConflictError(
-                "Cet apprenant est déjà inscrit à ce cours"
-            );
-        }
+            if (!course) {
+                throw new NotFoundError("Cours introuvable");
+            }
 
-        try {
-            return await this.enrollmentRepository.create(
-                internalCourseId,
-                internalLearnerId
-            );
-        } catch (error) {
-            if (error instanceof UniqueConstraintError) {
+            const teacherId = course.get("teacherId") as number;
+
+            if (teacher.role !== "ADMIN" && teacherId !== teacher.userId) {
+                throw new ForbiddenError(
+                    "Vous ne disposez pas de cette autorisation"
+                );
+            }
+
+            const status = course.get("status") as string;
+
+            if (status !== "PUBLISHED") {
+                throw new BadRequestError(
+                    "Les inscriptions sont réservées aux cours publiés"
+                );
+            }
+
+            const learner = await this.userRepository.findById(learnerId);
+
+            if (!learner || learner.get("role") !== "LEARNER") {
+                throw new NotFoundError("Apprenant introuvable");
+            }
+
+            const internalCourseId = course.get("id") as number;
+            const internalLearnerId = learner.get("id") as number;
+
+            const existingEnrollment =
+                await this.enrollmentRepository.findByCourseAndLearner(
+                    internalCourseId,
+                    internalLearnerId,
+                    { transaction }
+                );
+
+            if (existingEnrollment) {
                 throw new ConflictError(
                     "Cet apprenant est déjà inscrit à ce cours"
                 );
             }
 
-            throw error;
-        }
+            try {
+                return await this.enrollmentRepository.create(
+                    internalCourseId,
+                    internalLearnerId,
+                    { transaction }
+                );
+            } catch (error) {
+                if (error instanceof UniqueConstraintError) {
+                    throw new ConflictError(
+                        "Cet apprenant est déjà inscrit à ce cours"
+                    );
+                }
+
+                throw error;
+            }
+        });
     }
 
     async selfEnroll(
         courseId: number | string,
         learner: UserContext
     ) {
-        const course = await this.courseRepository.findById(courseId);
-
-        if (!course) {
-            throw new NotFoundError("Cours introuvable");
-        }
-
-        if (learner.role !== "LEARNER") {
-            throw new ForbiddenError(
-                "Seuls les apprenants peuvent s'inscrire eux-mêmes"
-            );
-        }
-
-        const status = course.get("status") as string;
-
-        if (status !== "PUBLISHED") {
-            throw new BadRequestError(
-                "Les inscriptions sont réservées aux cours publiés"
-            );
-        }
-
-        const internalCourseId = course.get("id") as number;
-
-        const existingEnrollment =
-            await this.enrollmentRepository.findByCourseAndLearner(
-                internalCourseId,
-                learner.userId
+        return sequelize.transaction(async (transaction) => {
+            const course = await this.courseRepository.findCourseForLock(
+                courseId,
+                { transaction }
             );
 
-        if (existingEnrollment) {
-            throw new ConflictError(
-                "Vous êtes déjà inscrit à ce cours"
-            );
-        }
+            if (!course) {
+                throw new NotFoundError("Cours introuvable");
+            }
 
-        try {
-            return await this.enrollmentRepository.create(
-                internalCourseId,
-                learner.userId
-            );
-        } catch (error) {
-            if (error instanceof UniqueConstraintError) {
+            if (learner.role !== "LEARNER") {
+                throw new ForbiddenError(
+                    "Seuls les apprenants peuvent s'inscrire eux-mêmes"
+                );
+            }
+
+            const status = course.get("status") as string;
+
+            if (status !== "PUBLISHED") {
+                throw new BadRequestError(
+                    "Les inscriptions sont réservées aux cours publiés"
+                );
+            }
+
+            const internalCourseId = course.get("id") as number;
+
+            const existingEnrollment =
+                await this.enrollmentRepository.findByCourseAndLearner(
+                    internalCourseId,
+                    learner.userId,
+                    { transaction }
+                );
+
+            if (existingEnrollment) {
                 throw new ConflictError(
                     "Vous êtes déjà inscrit à ce cours"
                 );
             }
 
-            throw error;
-        }
+            try {
+                return await this.enrollmentRepository.create(
+                    internalCourseId,
+                    learner.userId,
+                    { transaction }
+                );
+            } catch (error) {
+                if (error instanceof UniqueConstraintError) {
+                    throw new ConflictError(
+                        "Vous êtes déjà inscrit à ce cours"
+                    );
+                }
+
+                throw error;
+            }
+        });
     }
 
     async getMyEnrollments(learner: UserContext) {
@@ -176,63 +191,73 @@ export class EnrollmentService {
         learnerIds: (number | string)[],
         teacher: UserContext
     ) {
-        const course = await this.courseRepository.findById(courseId);
-
-        if (!course) {
-            throw new NotFoundError("Cours introuvable");
-        }
-
-        const teacherId = course.get("teacherId") as number;
-
-        if (teacher.role !== "ADMIN" && teacherId !== teacher.userId) {
-            throw new ForbiddenError(
-                "Vous ne disposez pas de cette autorisation"
+        return sequelize.transaction(async (transaction) => {
+            const course = await this.courseRepository.findCourseForLock(
+                courseId,
+                { transaction }
             );
-        }
 
-        const status = course.get("status") as string;
-
-        if (status !== "PUBLISHED") {
-            throw new BadRequestError(
-                "Les inscriptions sont réservées aux cours publiés"
-            );
-        }
-
-        const internalCourseId = course.get("id") as number;
-        let added = 0;
-
-        for (const learnerId of learnerIds) {
-            const learner = await this.userRepository.findById(learnerId);
-
-            if (!learner || learner.get("role") !== "LEARNER") {
-                continue;
+            if (!course) {
+                throw new NotFoundError("Cours introuvable");
             }
 
-            const internalLearnerId = learner.get("id") as number;
+            const teacherId = course.get("teacherId") as number;
 
-            const existingEnrollment =
-                await this.enrollmentRepository.findByCourseAndLearner(
-                    internalCourseId,
-                    internalLearnerId
+            if (teacher.role !== "ADMIN" && teacherId !== teacher.userId) {
+                throw new ForbiddenError(
+                    "Vous ne disposez pas de cette autorisation"
                 );
-
-            if (existingEnrollment) {
-                continue;
             }
 
-            try {
-                await this.enrollmentRepository.create(internalCourseId, internalLearnerId);
-                added++;
-            } catch (error) {
-                if (error instanceof UniqueConstraintError) {
+            const status = course.get("status") as string;
+
+            if (status !== "PUBLISHED") {
+                throw new BadRequestError(
+                    "Les inscriptions sont réservées aux cours publiés"
+                );
+            }
+
+            const internalCourseId = course.get("id") as number;
+            let added = 0;
+
+            for (const learnerId of learnerIds) {
+                const learner = await this.userRepository.findById(learnerId);
+
+                if (!learner || learner.get("role") !== "LEARNER") {
                     continue;
                 }
 
-                throw error;
-            }
-        }
+                const internalLearnerId = learner.get("id") as number;
 
-        return { added };
+                const existingEnrollment =
+                    await this.enrollmentRepository.findByCourseAndLearner(
+                        internalCourseId,
+                        internalLearnerId,
+                        { transaction }
+                    );
+
+                if (existingEnrollment) {
+                    continue;
+                }
+
+                try {
+                    await this.enrollmentRepository.create(
+                        internalCourseId,
+                        internalLearnerId,
+                        { transaction }
+                    );
+                    added++;
+                } catch (error) {
+                    if (error instanceof UniqueConstraintError) {
+                        continue;
+                    }
+
+                    throw error;
+                }
+            }
+
+            return { added };
+        });
     }
 
     async getTeacherStudents(
@@ -294,5 +319,34 @@ export class EnrollmentService {
                 totalPages
             }
         };
+    }
+
+    async getTopLearners(rang: number) {
+        if (typeof rang !== "number" || !Number.isInteger(rang) || rang <= 0 || rang > 10) {
+            throw new BadRequestError(
+                "Le rang doit être un entier positif inférieur ou égal à 10"
+            );
+        }
+
+        const rows = await this.enrollmentRepository.findTopLearners(rang);
+
+        return rows.map((row: any) => {
+            const learnerInstance = row.get ? row.get("learner") : row.learner;
+            const rawCount = row.get ? row.get("enrolledCount") : row.enrolledCount;
+            const enrolledCount = Number(rawCount ?? 0);
+
+            const firstName = learnerInstance?.get ? learnerInstance.get("firstName") : learnerInstance?.firstName;
+            const lastName = learnerInstance?.get ? learnerInstance.get("lastName") : learnerInstance?.lastName;
+
+            const fullName = [firstName, lastName].filter(Boolean).join(" ");
+
+            return {
+                nom: fullName,
+                firstName,
+                lastName,
+                nombreFoisInscrit: enrolledCount,
+                courseCount: enrolledCount
+            };
+        });
     }
 }

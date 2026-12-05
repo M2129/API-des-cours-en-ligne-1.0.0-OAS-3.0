@@ -1,3 +1,4 @@
+import type { Transaction } from "sequelize";
 import {
     Enrollment,
     Lesson,
@@ -13,12 +14,14 @@ export type UpdateLessonProgressData = {
 
 export class ProgressRepository {
     findEnrollmentById(
-        enrollmentId: number | string
+        enrollmentId: number | string,
+        options?: { transaction?: Transaction }
     ): ReturnType<typeof Enrollment.findByPk> {
+        const txOpts = options?.transaction ? { transaction: options.transaction } : {};
         if (isUuid(enrollmentId)) {
-            return Enrollment.findOne({ where: { uuid: enrollmentId } });
+            return Enrollment.findOne({ where: { uuid: enrollmentId }, ...txOpts });
         }
-        return Enrollment.findByPk(enrollmentId);
+        return Enrollment.findByPk(enrollmentId, txOpts);
     }
 
     findEnrollmentByUuid(
@@ -27,8 +30,29 @@ export class ProgressRepository {
         return Enrollment.findOne({ where: { uuid } });
     }
 
+    findLessonForLock(
+        lessonId: number | string,
+        options: { transaction: Transaction }
+    ): ReturnType<typeof Lesson.findByPk> {
+        const queryOptions = {
+            attributes: ["id", "uuid", "moduleId"],
+            transaction: options.transaction,
+            lock: options.transaction.LOCK.UPDATE
+        };
+
+        if (isUuid(lessonId)) {
+            return Lesson.findOne({
+                where: { uuid: lessonId },
+                ...queryOptions
+            });
+        }
+
+        return Lesson.findByPk(lessonId, queryOptions);
+    }
+
     findLessonWithModule(
-        lessonId: number | string
+        lessonId: number | string,
+        options?: { transaction?: Transaction }
     ): ReturnType<typeof Lesson.findByPk> {
         const include = [
             {
@@ -37,50 +61,82 @@ export class ProgressRepository {
                 attributes: ["id", "courseId"]
             }
         ];
+        const txOpts = options?.transaction ? { transaction: options.transaction } : {};
 
         if (isUuid(lessonId)) {
             return Lesson.findOne({
                 where: { uuid: lessonId },
-                include
+                include,
+                ...txOpts
             });
         }
 
         return Lesson.findByPk(lessonId, {
-            include
+            include,
+            ...txOpts
         });
     }
 
     findByEnrollmentAndLesson(
         enrollmentId: number,
-        lessonId: number
+        lessonId: number,
+        options?: { transaction?: Transaction; lock?: any }
     ): ReturnType<typeof LessonProgress.findOne> {
         return LessonProgress.findOne({
             where: {
                 enrollmentId,
                 lessonId
-            }
+            },
+            ...(options?.transaction ? { transaction: options.transaction } : {}),
+            ...(options?.lock ? { lock: options.lock } : {})
+        });
+    }
+
+    findAllByEnrollment(
+        enrollmentId: number
+    ): ReturnType<typeof LessonProgress.findAll> {
+        return LessonProgress.findAll({
+            where: { enrollmentId },
+            attributes: ["lessonId", "isCompleted", "completedAt"],
+            include: [
+                {
+                    model: Lesson,
+                    as: "lesson",
+                    attributes: ["id", "uuid"]
+                }
+            ],
+            order: [["lessonId", "ASC"]]
         });
     }
 
     create(
         enrollmentId: number,
         lessonId: number,
-        data: UpdateLessonProgressData
+        data: UpdateLessonProgressData,
+        options?: { transaction?: Transaction }
     ): ReturnType<typeof LessonProgress.create> {
-        return LessonProgress.create({
+        const payload = {
             enrollmentId,
             lessonId,
             isCompleted: data.isCompleted,
             completedAt: data.completedAt
-        });
+        };
+        if (options?.transaction) {
+            return LessonProgress.create(payload, { transaction: options.transaction });
+        }
+        return LessonProgress.create(payload);
     }
 
     update(
         progress: NonNullable<
             Awaited<ReturnType<typeof LessonProgress.findOne>>
         >,
-        data: UpdateLessonProgressData
+        data: UpdateLessonProgressData,
+        options?: { transaction?: Transaction }
     ) {
+        if (options?.transaction) {
+            return progress.update(data, { transaction: options.transaction });
+        }
         return progress.update(data);
     }
 }

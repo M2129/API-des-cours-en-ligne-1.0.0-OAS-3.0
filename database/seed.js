@@ -1,5 +1,5 @@
 import { Umzug, SequelizeStorage } from "umzug";
-import { sequelize } from "../src/config/database.js";
+import { sequelize } from "../dist/config/database.js";
 
 import * as demoUsers from "./seeders/001-demo-users.js";
 import * as moreLearners from "./seeders/002-more-learners.js";

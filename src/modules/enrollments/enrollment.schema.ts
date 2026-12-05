@@ -52,9 +52,20 @@ export const teacherStudentsQuerySchema = z
         };
     });
 
+export const topLearnersParamSchema = z.object({
+    rang: z.coerce
+        .number({
+            message: "Le rang doit être un entier positif inférieur ou égal à 10"
+        })
+        .int("Le rang doit être un entier positif inférieur ou égal à 10")
+        .positive("Le rang doit être un entier positif inférieur ou égal à 10")
+        .max(10, "Le rang doit être inférieur ou égal à 10")
+});
+
 export type CreateEnrollmentInput = z.infer<
     typeof createEnrollmentSchema
 >;
 
 export type BulkEnrollInput = z.infer<typeof bulkEnrollSchema>;
 export type TeacherStudentsQueryInput = z.infer<typeof teacherStudentsQuerySchema>;
+export type TopLearnersParamInput = z.infer<typeof topLearnersParamSchema>;

@@ -8,8 +8,21 @@ const mocks = vi.hoisted(() => ({
     findByIdUser: vi.fn(),
     findByIdCourse: vi.fn(),
     findByCourseAndLearner: vi.fn(),
-    createEnrollment: vi.fn()
+    createEnrollment: vi.fn(),
+    sequelizeTransaction: vi.fn(async (cb: (t: { LOCK: { UPDATE: string } }) => unknown) =>
+        cb({ LOCK: { UPDATE: "UPDATE" } })
+    )
 }));
+
+vi.mock("../../database/sequelize.js", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("../../database/sequelize.js")>();
+    return {
+        ...actual,
+        sequelize: Object.assign(actual.sequelize, {
+            transaction: mocks.sequelizeTransaction
+        })
+    };
+});
 
 vi.mock("../../shared/token.js", () => ({
     verifyToken: mocks.verifyToken
@@ -34,7 +47,8 @@ vi.mock("../users/user.repository.js", () => ({
 vi.mock("../courses/course.repository.js", () => ({
     CourseRepository: vi.fn(function CourseRepository() {
         return {
-            findById: mocks.findByIdCourse
+            findById: mocks.findByIdCourse,
+            findCourseForLock: mocks.findByIdCourse
         };
     })
 }));

@@ -6,12 +6,21 @@ import {
     validateParams
 } from "../../middlewares/validate.js";
 import {
+    enrollmentProgressParamsSchema,
     progressParamsSchema,
     updateProgressSchema
 } from "./progress.schema.js";
-import { updateProgress } from "./progress.controller.js";
+import { getEnrollmentProgress, updateProgress } from "./progress.controller.js";
 
 const router = Router();
+
+router.get(
+    "/:enrollmentId/progress",
+    authenticate,
+    authorize("LEARNER"),
+    validateParams(enrollmentProgressParamsSchema),
+    getEnrollmentProgress
+);
 
 router.put(
     "/:enrollmentId/lessons/:lessonId/progress",

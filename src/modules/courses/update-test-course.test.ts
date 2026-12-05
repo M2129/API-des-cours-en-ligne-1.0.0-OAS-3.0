@@ -406,3 +406,69 @@ describe("Endpoint PATCH /api/test/courses/:idCours", () => {
         );
     });
 });
+
+describe("Restriction d'environnement de PATCH /api/test/courses/:idCours", () => {
+    const validCourseUuid = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+    const restrictedPaths = [
+        `/api/test/courses/${validCourseUuid}`,
+        `/api/test/courses/42`,
+        `/test/courses/${validCourseUuid}`,
+        `/test/courses/42`,
+        `/api/courses/test/courses/${validCourseUuid}`,
+        `/api/courses/test/courses/42`
+    ];
+
+    async function testPathsInEnv(nodeEnv: "development" | "production") {
+        vi.resetModules();
+        vi.doMock("../../config/env.js", async () => {
+            const actual = await vi.importActual<typeof import("../../config/env.js")>(
+                "../../config/env.js"
+            );
+            return {
+                ...actual,
+                validateSmtpConfig: vi.fn(),
+                env: {
+                    ...actual.env,
+                    nodeEnv
+                }
+            };
+        });
+
+        const { default: isolatedApp } = await import("../../app.js");
+        const isolatedServer = http.createServer(isolatedApp);
+        await new Promise<void>((resolve) => {
+            isolatedServer.listen(0, "127.0.0.1", () => resolve());
+        });
+        const address = isolatedServer.address() as AddressInfo;
+        const isolatedBaseUrl = `http://127.0.0.1:${address.port}`;
+
+        try {
+            for (const path of restrictedPaths) {
+                const res = await fetch(`${isolatedBaseUrl}${path}`, {
+                    method: "PATCH",
+                    headers: {
+                        "Content-Type": "application/json",
+                        Authorization: "Bearer teacher-token"
+                    },
+                    body: JSON.stringify({ title: "Tentative" })
+                });
+
+                expect(res.status, `Chemin ${path} en ${nodeEnv}`).toBe(404);
+            }
+        } finally {
+            await new Promise<void>((resolve, reject) => {
+                isolatedServer.close((err) => (err ? reject(err) : resolve()));
+            });
+            vi.doUnmock("../../config/env.js");
+            vi.resetModules();
+        }
+    }
+
+    it("retourne 404 sur tous les chemins en environnement development", async () => {
+        await testPathsInEnv("development");
+    });
+
+    it("retourne 404 sur tous les chemins en environnement production", async () => {
+        await testPathsInEnv("production");
+    });
+});

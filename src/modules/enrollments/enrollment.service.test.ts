@@ -1,4 +1,25 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const { mockTransaction, sequelizeTransaction } = vi.hoisted(() => {
+    const tx = { LOCK: { UPDATE: "UPDATE" } };
+    return {
+        mockTransaction: tx,
+        sequelizeTransaction: vi.fn(async (callback: (t: typeof tx) => unknown) =>
+            callback(tx)
+        )
+    };
+});
+
+vi.mock("../../database/sequelize.js", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("../../database/sequelize.js")>();
+    return {
+        ...actual,
+        sequelize: Object.assign(actual.sequelize, {
+            transaction: sequelizeTransaction
+        })
+    };
+});
+
 import { EnrollmentService } from "./enrollment.service.js";
 import type { EnrollmentRepository } from "./enrollment.repository.js";
 import type { CourseRepository } from "../courses/course.repository.js";
@@ -16,6 +37,7 @@ describe("EnrollmentService (Support UUID et ID numérique)", () => {
     };
     let mockCourseRepository: {
         findById: ReturnType<typeof vi.fn>;
+        findCourseForLock: ReturnType<typeof vi.fn>;
     };
     let mockUserRepository: {
         findById: ReturnType<typeof vi.fn>;
@@ -61,7 +83,8 @@ describe("EnrollmentService (Support UUID et ID numérique)", () => {
             findAllByLearner: vi.fn()
         };
         mockCourseRepository = {
-            findById: vi.fn()
+            findById: vi.fn(),
+            findCourseForLock: vi.fn()
         };
         mockUserRepository = {
             findById: vi.fn()
@@ -75,40 +98,80 @@ describe("EnrollmentService (Support UUID et ID numérique)", () => {
     });
 
     describe("enrollLearner", () => {
-        it("résout les UUIDs en IDs numériques internes lors de la création d'inscription", async () => {
-            mockCourseRepository.findById.mockResolvedValue(mockCourseEntity);
+        it("résout les UUIDs en IDs numériques internes lors de la création d'inscription et verrouille le cours", async () => {
+            mockCourseRepository.findCourseForLock.mockResolvedValue(mockCourseEntity);
             mockUserRepository.findById.mockResolvedValue(mockLearnerEntity);
             mockEnrollmentRepository.findByCourseAndLearner.mockResolvedValue(null);
             mockEnrollmentRepository.create.mockResolvedValue({ id: 100 });
 
             await enrollmentService.enrollLearner(courseUuid, learnerUuid, teacherContext);
 
-            expect(mockCourseRepository.findById).toHaveBeenCalledWith(courseUuid);
+            expect(mockCourseRepository.findCourseForLock).toHaveBeenCalledWith(courseUuid, {
+                transaction: mockTransaction
+            });
             expect(mockUserRepository.findById).toHaveBeenCalledWith(learnerUuid);
             // Vérification stricte : ce sont les IDs numériques internes (42 et 20) qui sont transmis
-            expect(mockEnrollmentRepository.findByCourseAndLearner).toHaveBeenCalledWith(42, 20);
-            expect(mockEnrollmentRepository.create).toHaveBeenCalledWith(42, 20);
+            expect(mockEnrollmentRepository.findByCourseAndLearner).toHaveBeenCalledWith(
+                42,
+                20,
+                { transaction: mockTransaction }
+            );
+            expect(mockEnrollmentRepository.create).toHaveBeenCalledWith(
+                42,
+                20,
+                { transaction: mockTransaction }
+            );
         });
 
         it("fonctionne également avec des identifiants numériques", async () => {
-            mockCourseRepository.findById.mockResolvedValue(mockCourseEntity);
+            mockCourseRepository.findCourseForLock.mockResolvedValue(mockCourseEntity);
             mockUserRepository.findById.mockResolvedValue(mockLearnerEntity);
             mockEnrollmentRepository.findByCourseAndLearner.mockResolvedValue(null);
             mockEnrollmentRepository.create.mockResolvedValue({ id: 100 });
 
             await enrollmentService.enrollLearner(42, 20, teacherContext);
 
-            expect(mockCourseRepository.findById).toHaveBeenCalledWith(42);
+            expect(mockCourseRepository.findCourseForLock).toHaveBeenCalledWith(42, {
+                transaction: mockTransaction
+            });
             expect(mockUserRepository.findById).toHaveBeenCalledWith(20);
-            expect(mockEnrollmentRepository.create).toHaveBeenCalledWith(42, 20);
+            expect(mockEnrollmentRepository.create).toHaveBeenCalledWith(
+                42,
+                20,
+                { transaction: mockTransaction }
+            );
         });
 
         it("lève NotFoundError si le cours est introuvable par UUID ou ID", async () => {
-            mockCourseRepository.findById.mockResolvedValue(null);
+            mockCourseRepository.findCourseForLock.mockResolvedValue(null);
 
             await expect(
                 enrollmentService.enrollLearner(courseUuid, learnerUuid, teacherContext)
             ).rejects.toThrow(NotFoundError);
+        });
+    });
+
+    describe("selfEnroll", () => {
+        it("verrouille le cours dans la transaction lors de l'auto-inscription", async () => {
+            mockCourseRepository.findCourseForLock.mockResolvedValue(mockCourseEntity);
+            mockEnrollmentRepository.findByCourseAndLearner.mockResolvedValue(null);
+            mockEnrollmentRepository.create.mockResolvedValue({ id: 101 });
+
+            await enrollmentService.selfEnroll(courseUuid, learnerContext);
+
+            expect(mockCourseRepository.findCourseForLock).toHaveBeenCalledWith(courseUuid, {
+                transaction: mockTransaction
+            });
+            expect(mockEnrollmentRepository.findByCourseAndLearner).toHaveBeenCalledWith(
+                42,
+                20,
+                { transaction: mockTransaction }
+            );
+            expect(mockEnrollmentRepository.create).toHaveBeenCalledWith(
+                42,
+                20,
+                { transaction: mockTransaction }
+            );
         });
     });
 

@@ -1,4 +1,4 @@
-import { sequelize } from "../src/config/database.js";
+import { sequelize } from "../dist/config/database.js";
 import { migrator } from "./migrator.js";
 
 async function runMigrations() {
